@@ -80,7 +80,7 @@ public sealed record PostTaskCommentCommand(Guid TaskId, string Body) : IRequest
 
 public sealed class PostTaskCommentCommandValidator : AbstractValidator<PostTaskCommentCommand>
 {
-    public PostTaskCommentCommandValidator() => RuleFor(x => x.Body).NotEmpty().MaximumLength(TaskComment.BodyMaxLength * 2);
+    public PostTaskCommentCommandValidator() => RuleFor(x => x.Body).NotEmpty().MaximumLength(TaskComment.BodyMaxLength);
 }
 
 /// <summary>Anggota proyek yang bukan pengamat bisa berkomentar; proyek arsip tidak (422).</summary>
@@ -108,7 +108,7 @@ public sealed class EditTaskCommentCommandValidator : AbstractValidator<EditTask
 {
     public EditTaskCommentCommandValidator()
     {
-        RuleFor(x => x.Body).NotEmpty().MaximumLength(TaskComment.BodyMaxLength * 2);
+        RuleFor(x => x.Body).NotEmpty().MaximumLength(TaskComment.BodyMaxLength);
         RuleFor(x => x.ExpectedRowVersion).GreaterThanOrEqualTo(0);
     }
 }

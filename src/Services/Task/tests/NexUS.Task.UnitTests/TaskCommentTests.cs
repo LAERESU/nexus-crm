@@ -19,10 +19,36 @@ public class TaskCommentTests
     [InlineData("<iframe src=\"https://jahat\"></iframe>aman", "aman")]
     [InlineData("a < b dan c > d", "a < b dan c > d")]
     [InlineData("baris 1\r\nbaris 2\u0007", "baris 1\nbaris 2")]
+    [InlineData("<<b>img src=x onerror=alert(1)>", "")]
+    [InlineData("<scr<b></b>ipt>alert(1)</scr<b></b>ipt>", "")]
+    [InlineData("x <img src=y alt=\"<\" onerror=alert(1)>", "x < img src=y alt=\"<\" onerror=alert(1)>")]
+    [InlineData("<img src=x onerror=alert(1)//", "< img src=x onerror=alert(1)//")]
+    [InlineData("klik ke \u202Efdp.exe", "klik ke fdp.exe")]
+    [InlineData("keluarga \U0001F468\u200D\U0001F469", "keluarga \U0001F468\u200D\U0001F469")]
     public void Isi_disanitasi_menjadi_teks_aman(string input, string expected)
     {
         TaskComment.Sanitize(input).Should().Be(expected);
-        TaskComment.Post(NewTask(), Author, input, Now).Body.Should().Be(expected);
+        if (expected.Length > 0) TaskComment.Post(NewTask(), Author, input, Now).Body.Should().Be(expected);
+    }
+
+    [Fact]
+    public void Hasil_sanitasi_tidak_pernah_berisi_pembuka_tag()
+    {
+        string[] inputs = ["<<b>img onerror=x>", "<scr<i></i>ipt>", "<<<b>b>>a<!-<!---->->", "</<b>script>", "<?xml?><!DOCTYPE x>"];
+        foreach (var input in inputs)
+            System.Text.RegularExpressions.Regex.IsMatch(TaskComment.Sanitize(input), "<[a-zA-Z/!?]").Should().BeFalse(input);
+    }
+
+    [Fact]
+    public void Mengubah_dan_menghapus_memicu_event()
+    {
+        var comment = TaskComment.Post(NewTask(), Author, "Awal", Now);
+        comment.PopDomainEvents();
+
+        comment.Edit(Author, "Baru", Now);
+        comment.Delete(Author, Now);
+
+        comment.DomainEvents.Select(e => e.GetType()).Should().Equal(typeof(TaskCommentEditedDomainEvent), typeof(TaskCommentDeletedDomainEvent));
     }
 
     [Fact]

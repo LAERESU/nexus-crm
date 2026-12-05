@@ -50,7 +50,7 @@ Referensi utama: `ARCHITECTURE.md` A.2 (contoh alur assign), B.4, C.2 (TSK_SCHEM
 - **Langkah:** tabel `TASK_COMMENTS`, endpoint list/create, edit/hapus hanya oleh penulis dalam 15 menit; sanitasi teks; event `TaskCommented`.
 - **Acceptance criteria:**
   - [x] Komentar berisi skrip HTML tersimpan sebagai teks aman.
-- **Catatan:** komentar adalah teks biasa: blok `script`/`style`/`iframe`/`object`/`embed`, komentar HTML, dan semua tag dibuang saat disimpan (teks seperti `a < b` tetap). Maksimal 5.000 karakter. Menulis memakai permission `task.update` (belum ada `task.comment`); pengamat hanya membaca; proyek arsip tidak bisa dikomentari. Edit/hapus hanya penulis dalam 15 menit sejak `POSTED_AT`, wajib `If-Match`. Event `TaskCommented` tanpa isi komentar.
+- **Catatan:** komentar adalah teks biasa: blok `script`/`style`/`iframe`/`object`/`embed`, komentar HTML, dan semua tag dibuang berulang saat disimpan; `<` yang masih bisa membuka tag diberi spasi; penanda arah teks dan karakter lebar nol dibuang (teks seperti `a < b` tetap). Maksimal 5.000 karakter. Menulis memakai permission `task.update` (belum ada `task.comment`); pengamat hanya membaca; proyek arsip tidak bisa dikomentari. Edit/hapus hanya penulis dalam 15 menit sejak `POSTED_AT`, wajib `If-Match`. Event `TaskCommented` (tanpa isi komentar), `TaskCommentEdited`, dan `TaskCommentDeleted`.
 
 ---
 
