@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using NexUS.BuildingBlocks.Common.Domain;
 using NexUS.BuildingBlocks.Common.Exceptions;
 using NexUS.BuildingBlocks.Messaging;
@@ -20,6 +21,7 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
 
     public DbSet<TaskItem> Tasks => Set<TaskItem>();
     public DbSet<TaskAssignee> TaskAssignees => Set<TaskAssignee>();
+    public DbSet<TaskStatusChange> TaskStatusHistory => Set<TaskStatusChange>();
     public DbSet<ProjectRef> ProjectRefs => Set<ProjectRef>();
     public DbSet<ProjectMemberRef> ProjectMemberRefs => Set<ProjectMemberRef>();
 
@@ -37,10 +39,8 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
             e.HasOne<TaskItem>().WithMany().HasForeignKey(x => x.ParentTaskId);
             e.Property(x => x.Title).HasColumnName("TITLE").HasMaxLength(TaskItem.TitleMaxLength);
             e.Property(x => x.Description).HasColumnName("DESCRIPTION").HasColumnType("CLOB");
-            // Nilai kolom huruf besar sesuai CHECK constraint di V2.
-            e.Property(x => x.Status).HasColumnName("STATUS").HasMaxLength(20).HasConversion(
-                status => TaskItem.ToName(status),
-                value => ParseStatus(value));
+            e.Property(x => x.Status).HasColumnName("STATUS").HasMaxLength(20).HasConversion(StatusConverter);
+            e.Property(x => x.BlockedFromStatus).HasColumnName("BLOCKED_FROM_STATUS").HasMaxLength(20).HasConversion(StatusConverter);
             e.Property(x => x.Priority).HasColumnName("PRIORITY").HasMaxLength(10).HasConversion(
                 priority => TaskItem.ToName(priority),
                 value => Enum.Parse<TaskPriority>(value, true));
@@ -50,6 +50,21 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
                 value => value.HasValue ? DateOnly.FromDateTime(value.Value) : null);
             e.Property(x => x.ReporterId).HasColumnName("REPORTER_ID");
             e.Property(x => x.CompletedAt).HasColumnName("COMPLETED_AT");
+            e.HasQueryFilter(x => !x.IsDeleted && x.TenantId == CurrentTenantId);
+            // Riwayat baru disimpan lewat navigasi; riwayat lama tidak dimuat bersama tugas.
+            e.HasMany(x => x.StatusHistory).WithOne().HasForeignKey(h => h.TaskId);
+            e.Navigation(x => x.StatusHistory).UsePropertyAccessMode(PropertyAccessMode.Field);
+        });
+
+        model.Entity<TaskStatusChange>(e =>
+        {
+            e.ToTable("TASK_STATUS_HISTORY");
+            MapEntity(e);
+            e.Property(x => x.TaskId).HasColumnName("TASK_ID");
+            e.Property(x => x.FromStatus).HasColumnName("FROM_STATUS").HasMaxLength(20).HasConversion(StatusConverter);
+            e.Property(x => x.ToStatus).HasColumnName("TO_STATUS").HasMaxLength(20).HasConversion(StatusConverter);
+            e.Property(x => x.ChangedBy).HasColumnName("CHANGED_BY");
+            e.Property(x => x.ChangedAt).HasColumnName("CHANGED_AT");
             e.HasQueryFilter(x => !x.IsDeleted && x.TenantId == CurrentTenantId);
         });
 
@@ -92,6 +107,10 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
         model.MapProcessedEvents();
         model.MapOutboxMessages();
     }
+
+    /// <summary>Nilai kolom status huruf besar sesuai CHECK constraint (STATUS, BLOCKED_FROM_STATUS, riwayat).</summary>
+    private static readonly ValueConverter<TaskItemStatus, string> StatusConverter =
+        new(status => TaskItem.ToName(status), value => ParseStatus(value));
 
     private static TaskItemStatus ParseStatus(string value) =>
         TaskItem.TryParseStatus(value, out var status)
