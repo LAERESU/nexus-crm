@@ -179,8 +179,11 @@ public sealed class TaskItem : AggregateRoot
         return added;
     }
 
-    /// <summary>Menambah item di akhir checklist (maksimum <see cref="MaxChecklistItems"/>).</summary>
-    public TaskChecklistItem AddChecklistItem(string text, Guid? sopStepId = null)
+    /// <summary>
+    /// Menambah item di akhir checklist (maksimum <see cref="MaxChecklistItems"/>). Tugas harus dimuat beserta checklist-nya
+    /// (<c>FindWithChecklistAsync</c>); urutan dan batas dihitung dari item yang dimuat.
+    /// </summary>
+    public TaskChecklistItem AddChecklistItem(string text, Guid actorId, DateTimeOffset now, Guid? sopStepId = null)
     {
         EnsureEditable();
         var items = Checklist;
@@ -189,6 +192,7 @@ public sealed class TaskItem : AggregateRoot
         var item = new TaskChecklistItem(TenantId, text, items.Count + 1, sopStepId);
         _checklist.Add(item);
         MarkChildrenChanged();
+        RaiseChecklistChanged(item, "added", actorId, now);
         return item;
     }
 
@@ -198,12 +202,17 @@ public sealed class TaskItem : AggregateRoot
         EnsureEditable();
         if (actorId == Guid.Empty) throw new DomainException("Pengubah checklist wajib diisi.");
         var item = FindChecklistItem(itemId);
-        if (item.SetDone(done, actorId, now)) MarkChildrenChanged();
+        if (item.SetDone(done, actorId, now))
+        {
+            MarkChildrenChanged();
+            RaiseChecklistChanged(item, done ? "checked" : "unchecked", actorId, now);
+        }
+
         return item;
     }
 
     /// <summary>Mengurutkan ulang; <paramref name="itemIds"/> harus berisi semua item aktif tepat satu kali.</summary>
-    public void ReorderChecklist(IReadOnlyList<Guid> itemIds)
+    public void ReorderChecklist(IReadOnlyList<Guid> itemIds, Guid actorId, DateTimeOffset now)
     {
         EnsureEditable();
         var items = Checklist;
@@ -220,18 +229,25 @@ public sealed class TaskItem : AggregateRoot
             changed = true;
         }
 
-        if (changed) MarkChildrenChanged();
+        if (!changed) return;
+        MarkChildrenChanged();
+        AddDomainEvent(new TaskChecklistChangedDomainEvent(TenantId, PublicId, ProjectId, null, "reordered", actorId, now));
     }
 
     /// <summary>Menghapus item (soft delete) lalu merapatkan urutan sisanya.</summary>
-    public void RemoveChecklistItem(Guid itemId)
+    public void RemoveChecklistItem(Guid itemId, Guid actorId, DateTimeOffset now)
     {
         EnsureEditable();
-        FindChecklistItem(itemId).Remove();
+        var removed = FindChecklistItem(itemId);
+        removed.Remove();
+        RaiseChecklistChanged(removed, "removed", actorId, now);
         var position = 1;
         foreach (var item in Checklist) item.MoveTo(position++);
         MarkChildrenChanged();
     }
+
+    private void RaiseChecklistChanged(TaskChecklistItem item, string action, Guid actorId, DateTimeOffset now) =>
+        AddDomainEvent(new TaskChecklistChangedDomainEvent(TenantId, PublicId, ProjectId, item.PublicId, action, actorId, now));
 
     private TaskChecklistItem FindChecklistItem(Guid itemId) =>
         _checklist.FirstOrDefault(i => i.PublicId == itemId && !i.IsDeleted)
@@ -303,6 +319,10 @@ public sealed record TaskCreatedDomainEvent(long TenantId, Guid TaskId, Guid Pro
 public sealed record TaskUpdatedDomainEvent(long TenantId, Guid TaskId, Guid ProjectId, string Title) : DomainEvent;
 
 public sealed record TaskDeletedDomainEvent(long TenantId, Guid TaskId, Guid ProjectId) : DomainEvent;
+
+/// <param name="Action"><c>added</c>, <c>checked</c>, <c>unchecked</c>, <c>reordered</c> (tanpa item), atau <c>removed</c>.</param>
+public sealed record TaskChecklistChangedDomainEvent(
+    long TenantId, Guid TaskId, Guid ProjectId, Guid? ItemId, string Action, Guid ActorId, DateTimeOffset ChangedAt) : DomainEvent;
 
 public sealed record TaskAssignedDomainEvent(
     long TenantId, Guid TaskId, Guid ProjectId, Guid UserId, Guid AssignedBy, DateTimeOffset AssignedAt) : DomainEvent;

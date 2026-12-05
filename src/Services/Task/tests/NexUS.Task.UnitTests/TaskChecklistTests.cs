@@ -15,8 +15,8 @@ public class TaskChecklistTests
     public void Item_ditambah_di_akhir_dengan_urutan_rapat()
     {
         var task = NewTask();
-        var a = task.AddChecklistItem("Satu");
-        var b = task.AddChecklistItem(" <b>Dua</b>\nbaris ");
+        var a = task.AddChecklistItem("Satu", Actor, Now);
+        var b = task.AddChecklistItem(" <b>Dua</b>\nbaris ", Actor, Now);
 
         task.Checklist.Select(i => (i.Text, i.SortOrder)).Should().Equal(("Satu", 1), ("Dua baris", 2));
         task.HasChildChanges().Should().BeTrue("versi tugas ikut naik");
@@ -28,7 +28,7 @@ public class TaskChecklistTests
     public void Mencentang_mencatat_pengubah_dan_waktu_lalu_batal_mengosongkan()
     {
         var task = NewTask();
-        var item = task.AddChecklistItem("Satu");
+        var item = task.AddChecklistItem("Satu", Actor, Now);
 
         task.SetChecklistItemDone(item.PublicId, true, Actor, Now);
         item.Should().Match<TaskChecklistItem>(i => i.IsDone && i.DoneBy == Actor && i.DoneAt == Now);
@@ -46,41 +46,56 @@ public class TaskChecklistTests
     public void Urutan_ulang_harus_memuat_semua_item_tepat_sekali()
     {
         var task = NewTask();
-        var (a, b, c) = (task.AddChecklistItem("A"), task.AddChecklistItem("B"), task.AddChecklistItem("C"));
+        var (a, b, c) = (task.AddChecklistItem("A", Actor, Now), task.AddChecklistItem("B", Actor, Now), task.AddChecklistItem("C", Actor, Now));
 
-        task.ReorderChecklist([c.PublicId, a.PublicId, b.PublicId]);
+        task.ReorderChecklist([c.PublicId, a.PublicId, b.PublicId], Actor, Now);
         task.Checklist.Select(i => i.Text).Should().Equal("C", "A", "B");
         task.Checklist.Select(i => i.SortOrder).Should().Equal(1, 2, 3);
 
-        ((Action)(() => task.ReorderChecklist([a.PublicId, b.PublicId]))).Should().Throw<DomainException>("item hilang");
-        ((Action)(() => task.ReorderChecklist([a.PublicId, a.PublicId, b.PublicId]))).Should().Throw<DomainException>("berulang");
-        ((Action)(() => task.ReorderChecklist([a.PublicId, b.PublicId, Guid.NewGuid()]))).Should().Throw<DomainException>("tidak dikenal");
+        ((Action)(() => task.ReorderChecklist([a.PublicId, b.PublicId], Actor, Now))).Should().Throw<DomainException>("item hilang");
+        ((Action)(() => task.ReorderChecklist([a.PublicId, a.PublicId, b.PublicId], Actor, Now))).Should().Throw<DomainException>("berulang");
+        ((Action)(() => task.ReorderChecklist([a.PublicId, b.PublicId, Guid.NewGuid()], Actor, Now))).Should().Throw<DomainException>("tidak dikenal");
     }
 
     [Fact]
     public void Hapus_merapatkan_urutan_dan_item_tidak_dikenal_404()
     {
         var task = NewTask();
-        var (a, b, c) = (task.AddChecklistItem("A"), task.AddChecklistItem("B"), task.AddChecklistItem("C"));
+        var (a, b, c) = (task.AddChecklistItem("A", Actor, Now), task.AddChecklistItem("B", Actor, Now), task.AddChecklistItem("C", Actor, Now));
 
-        task.RemoveChecklistItem(b.PublicId);
+        task.RemoveChecklistItem(b.PublicId, Actor, Now);
 
         task.Checklist.Select(i => (i.Text, i.SortOrder)).Should().Equal(("A", 1), ("C", 2));
-        ((Action)(() => task.RemoveChecklistItem(b.PublicId))).Should().Throw<NotFoundException>();
+        ((Action)(() => task.RemoveChecklistItem(b.PublicId, Actor, Now))).Should().Throw<NotFoundException>();
         ((Action)(() => task.SetChecklistItemDone(Guid.NewGuid(), true, Actor, Now))).Should().Throw<NotFoundException>();
         _ = (a, c);
+    }
+
+    [Fact]
+    public void Setiap_perubahan_memicu_event_checklist()
+    {
+        var task = NewTask();
+        task.PopDomainEvents();
+        var (a, b) = (task.AddChecklistItem("A", Actor, Now), task.AddChecklistItem("B", Actor, Now));
+        task.SetChecklistItemDone(a.PublicId, true, Actor, Now);
+        task.SetChecklistItemDone(a.PublicId, true, Actor, Now); // tidak berubah, tanpa event
+        task.ReorderChecklist([b.PublicId, a.PublicId], Actor, Now);
+        task.RemoveChecklistItem(b.PublicId, Actor, Now);
+
+        task.DomainEvents.OfType<TaskChecklistChangedDomainEvent>().Select(e => e.Action)
+            .Should().Equal("added", "added", "checked", "reordered", "removed");
     }
 
     [Fact]
     public void Batas_100_item_teks_kosong_dan_tugas_terhapus_ditolak()
     {
         var task = NewTask();
-        for (var i = 0; i < TaskItem.MaxChecklistItems; i++) task.AddChecklistItem($"Item {i}");
-        ((Action)(() => task.AddChecklistItem("Lebih"))).Should().Throw<DomainException>().WithMessage("*100*");
+        for (var i = 0; i < TaskItem.MaxChecklistItems; i++) task.AddChecklistItem($"Item {i}", Actor, Now);
+        ((Action)(() => task.AddChecklistItem("Lebih", Actor, Now))).Should().Throw<DomainException>().WithMessage("*100*");
 
-        ((Action)(() => NewTask().AddChecklistItem("<script>x</script>"))).Should().Throw<DomainException>();
+        ((Action)(() => NewTask().AddChecklistItem("<script>x</script>", Actor, Now))).Should().Throw<DomainException>();
         var deleted = NewTask();
         deleted.Delete();
-        ((Action)(() => deleted.AddChecklistItem("A"))).Should().Throw<DomainException>();
+        ((Action)(() => deleted.AddChecklistItem("A", Actor, Now))).Should().Throw<DomainException>();
     }
 }

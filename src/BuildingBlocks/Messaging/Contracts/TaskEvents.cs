@@ -25,6 +25,11 @@ public sealed record TaskAttachmentAdded(
     Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, Guid AttachmentId, string FileName, long SizeBytes,
     Guid UploadedBy, DateTimeOffset UploadedAt) : IIntegrationEvent;
 
+/// <param name="Action"><c>added</c>, <c>checked</c>, <c>unchecked</c>, <c>reordered</c>, atau <c>removed</c>.</param>
+public sealed record TaskChecklistChanged(
+    Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, Guid? ItemId, string Action, Guid ActorId,
+    DateTimeOffset ChangedAt) : IIntegrationEvent;
+
 public sealed record TaskUnassigned(
     Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, Guid UserId, Guid UnassignedBy,
     DateTimeOffset UnassignedAt) : IIntegrationEvent;

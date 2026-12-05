@@ -22,6 +22,8 @@ public sealed class TaskOutboxMapper : OutboxEventMapper
         Map<TaskCommentDeletedDomainEvent>((e, id, at) => new TaskCommentDeleted(id, at, e.TenantId, e.CommentId, e.DeletedBy, e.DeletedAt));
         Map<TaskAttachmentAddedDomainEvent>((e, id, at) => new TaskAttachmentAdded(
             id, at, e.TenantId, e.TaskId, e.ProjectId, e.AttachmentId, e.FileName, e.SizeBytes, e.UploadedBy, e.UploadedAt));
+        Map<TaskChecklistChangedDomainEvent>((e, id, at) =>
+            new TaskChecklistChanged(id, at, e.TenantId, e.TaskId, e.ProjectId, e.ItemId, e.Action, e.ActorId, e.ChangedAt));
         Map<TaskUnassignedDomainEvent>((e, id, at) =>
             new TaskUnassigned(id, at, e.TenantId, e.TaskId, e.ProjectId, e.UserId, e.UnassignedBy, e.UnassignedAt));
     }

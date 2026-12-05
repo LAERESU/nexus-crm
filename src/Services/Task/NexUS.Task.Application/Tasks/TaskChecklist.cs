@@ -14,21 +14,24 @@ namespace NexUS.Tasks.Application.Tasks;
 public sealed record ChecklistItemDto(
     Guid Id, string Text, int SortOrder, bool IsDone, Guid? DoneBy, DateTimeOffset? DoneAt, Guid? SopStepId, long TaskRowVersion);
 
+/// <summary>Hasil perintah checklist beserta versi tugas terbaru (dikirim sebagai ETag).</summary>
+public sealed record ChecklistResult<T>(T Value, long TaskRowVersion);
+
 internal static class ChecklistMapping
 {
     public static ChecklistItemDto ToDto(this TaskChecklistItem i, TaskItem task) =>
         new(i.PublicId, i.Text, i.SortOrder, i.IsDone, i.DoneBy, i.DoneAt, i.SopStepId, task.RowVersion);
 
-    /// <summary>Checklist dibatasi 100 item, jadi selalu dikembalikan utuh dalam satu halaman.</summary>
-    public static PagedResult<ChecklistItemDto> ToPage(this TaskItem task)
+    public static PagedResult<ChecklistItemDto> ToPage(this TaskItem task, int page, int size)
     {
-        var items = task.Checklist.Select(i => i.ToDto(task)).ToList();
-        return new PagedResult<ChecklistItemDto>(items, 1, TaskItem.MaxChecklistItems, items.Count);
+        var all = task.Checklist;
+        var items = all.Skip((page - 1) * size).Take(size).Select(i => i.ToDto(task)).ToList();
+        return new PagedResult<ChecklistItemDto>(items, page, size, all.Count);
     }
 }
 
-/// <summary>Memuat tugas beserta checklist dan memastikan hak akses.</summary>
-public sealed class ChecklistLoader(ITaskRepository tasks, TaskGuard guard)
+/// <summary>Memuat tugas beserta checklist, memastikan hak akses, dan versi tugas bila klien mengirim <c>If-Match</c>.</summary>
+public sealed class ChecklistLoader(ITaskRepository tasks, TaskGuard guard, IUnitOfWork unitOfWork)
 {
     public async Task<TaskItem> ForReadAsync(Guid taskId, CancellationToken ct)
     {
@@ -37,41 +40,67 @@ public sealed class ChecklistLoader(ITaskRepository tasks, TaskGuard guard)
         return task;
     }
 
-    public async Task<TaskItem> ForWriteAsync(Guid taskId, CancellationToken ct)
+    /// <param name="expectedTaskRowVersion">Versi tugas yang dilihat klien; berbeda → 409.</param>
+    public async Task<TaskItem> ForWriteAsync(Guid taskId, long? expectedTaskRowVersion, CancellationToken ct)
     {
         var task = await tasks.FindWithChecklistAsync(taskId, ct) ?? throw new NotFoundException("Tugas tidak ditemukan.");
         await guard.EnsureCanWriteAsync(task.ProjectId, TaskPermissions.Update, ct);
+        if (expectedTaskRowVersion is { } expected) unitOfWork.ExpectRowVersion(task, expected);
         return task;
     }
 }
 
-public sealed record GetChecklistQuery(Guid TaskId) : IRequest<PagedResult<ChecklistItemDto>>;
-
-public sealed class GetChecklistQueryHandler(ChecklistLoader loader) : IRequestHandler<GetChecklistQuery, PagedResult<ChecklistItemDto>>
+internal static class ChecklistRules
 {
-    public async Task<PagedResult<ChecklistItemDto>> Handle(GetChecklistQuery request, CancellationToken ct) =>
-        (await loader.ForReadAsync(request.TaskId, ct)).ToPage();
+    /// <summary>Panjang dihitung setelah sanitasi, sama seperti di Domain, agar teks yang terlalu panjang selalu 400.</summary>
+    public static IRuleBuilderOptions<T, string> ValidChecklistText<T>(this IRuleBuilder<T, string> rule) =>
+        rule.NotEmpty().Must(text => TaskComment.Sanitize(text).Replace('\n', ' ').Trim().Length <= TaskChecklistItem.TextMaxLength)
+            .WithMessage($"Teks item checklist maksimal {TaskChecklistItem.TextMaxLength} karakter.");
 }
 
-public sealed record AddChecklistItemCommand(Guid TaskId, string Text) : IRequest<ChecklistItemDto>;
+public sealed record GetChecklistQuery(Guid TaskId, int Page = 1, int Size = PagedResult<ChecklistItemDto>.MaxSize)
+    : IRequest<ChecklistResult<PagedResult<ChecklistItemDto>>>;
 
-public sealed class AddChecklistItemCommandValidator : AbstractValidator<AddChecklistItemCommand>
+public sealed class GetChecklistQueryValidator : AbstractValidator<GetChecklistQuery>
 {
-    public AddChecklistItemCommandValidator() => RuleFor(x => x.Text).NotEmpty().MaximumLength(TaskChecklistItem.TextMaxLength);
-}
-
-public sealed class AddChecklistItemCommandHandler(ChecklistLoader loader, IUnitOfWork unitOfWork) : IRequestHandler<AddChecklistItemCommand, ChecklistItemDto>
-{
-    public async Task<ChecklistItemDto> Handle(AddChecklistItemCommand request, CancellationToken ct)
+    public GetChecklistQueryValidator()
     {
-        var task = await loader.ForWriteAsync(request.TaskId, ct);
-        var item = task.AddChecklistItem(request.Text);
-        await unitOfWork.SaveChangesAsync(ct);
-        return item.ToDto(task);
+        RuleFor(x => x.Page).InclusiveBetween(1, 100_000);
+        RuleFor(x => x.Size).InclusiveBetween(1, PagedResult<ChecklistItemDto>.MaxSize);
     }
 }
 
-public sealed record SetChecklistItemDoneCommand(Guid TaskId, Guid ItemId, bool? IsDone) : IRequest<ChecklistItemDto>;
+public sealed class GetChecklistQueryHandler(ChecklistLoader loader)
+    : IRequestHandler<GetChecklistQuery, ChecklistResult<PagedResult<ChecklistItemDto>>>
+{
+    public async Task<ChecklistResult<PagedResult<ChecklistItemDto>>> Handle(GetChecklistQuery request, CancellationToken ct)
+    {
+        var task = await loader.ForReadAsync(request.TaskId, ct);
+        return new(task.ToPage(request.Page, request.Size), task.RowVersion);
+    }
+}
+
+public sealed record AddChecklistItemCommand(Guid TaskId, string Text, long? ExpectedTaskRowVersion) : IRequest<ChecklistResult<ChecklistItemDto>>;
+
+public sealed class AddChecklistItemCommandValidator : AbstractValidator<AddChecklistItemCommand>
+{
+    public AddChecklistItemCommandValidator() => RuleFor(x => x.Text).ValidChecklistText();
+}
+
+public sealed class AddChecklistItemCommandHandler(ChecklistLoader loader, IUnitOfWork unitOfWork, ICurrentUser currentUser, TimeProvider timeProvider)
+    : IRequestHandler<AddChecklistItemCommand, ChecklistResult<ChecklistItemDto>>
+{
+    public async Task<ChecklistResult<ChecklistItemDto>> Handle(AddChecklistItemCommand request, CancellationToken ct)
+    {
+        var task = await loader.ForWriteAsync(request.TaskId, request.ExpectedTaskRowVersion, ct);
+        var item = task.AddChecklistItem(request.Text, currentUser.UserId, timeProvider.GetUtcNow());
+        await unitOfWork.SaveChangesAsync(ct);
+        return new(item.ToDto(task), task.RowVersion);
+    }
+}
+
+public sealed record SetChecklistItemDoneCommand(Guid TaskId, Guid ItemId, bool? IsDone, long? ExpectedTaskRowVersion)
+    : IRequest<ChecklistResult<ChecklistItemDto>>;
 
 public sealed class SetChecklistItemDoneCommandValidator : AbstractValidator<SetChecklistItemDoneCommand>
 {
@@ -79,47 +108,55 @@ public sealed class SetChecklistItemDoneCommandValidator : AbstractValidator<Set
 }
 
 public sealed class SetChecklistItemDoneCommandHandler(ChecklistLoader loader, IUnitOfWork unitOfWork, ICurrentUser currentUser, TimeProvider timeProvider)
-    : IRequestHandler<SetChecklistItemDoneCommand, ChecklistItemDto>
+    : IRequestHandler<SetChecklistItemDoneCommand, ChecklistResult<ChecklistItemDto>>
 {
-    public async Task<ChecklistItemDto> Handle(SetChecklistItemDoneCommand request, CancellationToken ct)
+    public async Task<ChecklistResult<ChecklistItemDto>> Handle(SetChecklistItemDoneCommand request, CancellationToken ct)
     {
-        var task = await loader.ForWriteAsync(request.TaskId, ct);
+        var task = await loader.ForWriteAsync(request.TaskId, request.ExpectedTaskRowVersion, ct);
         var item = task.SetChecklistItemDone(request.ItemId, request.IsDone!.Value, currentUser.UserId, timeProvider.GetUtcNow());
         await unitOfWork.SaveChangesAsync(ct);
-        return item.ToDto(task);
+        return new(item.ToDto(task), task.RowVersion);
     }
 }
 
 /// <param name="ItemIds">Semua item aktif dalam urutan baru.</param>
-public sealed record ReorderChecklistCommand(Guid TaskId, IReadOnlyList<Guid>? ItemIds) : IRequest<PagedResult<ChecklistItemDto>>;
+/// <param name="ExpectedTaskRowVersion">Wajib: urutan dari tampilan basi tidak boleh menimpa urutan orang lain.</param>
+public sealed record ReorderChecklistCommand(Guid TaskId, IReadOnlyList<Guid>? ItemIds, long ExpectedTaskRowVersion)
+    : IRequest<ChecklistResult<PagedResult<ChecklistItemDto>>>;
 
 public sealed class ReorderChecklistCommandValidator : AbstractValidator<ReorderChecklistCommand>
 {
-    public ReorderChecklistCommandValidator() =>
+    public ReorderChecklistCommandValidator()
+    {
         RuleFor(x => x.ItemIds).Cascade(CascadeMode.Stop).NotNull().WithMessage("Field itemIds wajib dikirim.")
             .Must(ids => ids!.Count <= TaskItem.MaxChecklistItems).WithMessage($"Checklist maksimal {TaskItem.MaxChecklistItems} item.");
-}
-
-public sealed class ReorderChecklistCommandHandler(ChecklistLoader loader, IUnitOfWork unitOfWork)
-    : IRequestHandler<ReorderChecklistCommand, PagedResult<ChecklistItemDto>>
-{
-    public async Task<PagedResult<ChecklistItemDto>> Handle(ReorderChecklistCommand request, CancellationToken ct)
-    {
-        var task = await loader.ForWriteAsync(request.TaskId, ct);
-        task.ReorderChecklist(request.ItemIds!);
-        await unitOfWork.SaveChangesAsync(ct);
-        return task.ToPage();
+        RuleFor(x => x.ExpectedTaskRowVersion).GreaterThanOrEqualTo(0);
     }
 }
 
-public sealed record RemoveChecklistItemCommand(Guid TaskId, Guid ItemId) : IRequest;
-
-public sealed class RemoveChecklistItemCommandHandler(ChecklistLoader loader, IUnitOfWork unitOfWork) : IRequestHandler<RemoveChecklistItemCommand>
+public sealed class ReorderChecklistCommandHandler(ChecklistLoader loader, IUnitOfWork unitOfWork, ICurrentUser currentUser, TimeProvider timeProvider)
+    : IRequestHandler<ReorderChecklistCommand, ChecklistResult<PagedResult<ChecklistItemDto>>>
 {
-    public async Task Handle(RemoveChecklistItemCommand request, CancellationToken ct)
+    public async Task<ChecklistResult<PagedResult<ChecklistItemDto>>> Handle(ReorderChecklistCommand request, CancellationToken ct)
     {
-        var task = await loader.ForWriteAsync(request.TaskId, ct);
-        task.RemoveChecklistItem(request.ItemId);
+        var task = await loader.ForWriteAsync(request.TaskId, request.ExpectedTaskRowVersion, ct);
+        task.ReorderChecklist(request.ItemIds!, currentUser.UserId, timeProvider.GetUtcNow());
         await unitOfWork.SaveChangesAsync(ct);
+        return new(task.ToPage(1, PagedResult<ChecklistItemDto>.MaxSize), task.RowVersion);
+    }
+}
+
+public sealed record RemoveChecklistItemCommand(Guid TaskId, Guid ItemId, long? ExpectedTaskRowVersion) : IRequest<long>;
+
+/// <returns>Versi tugas terbaru.</returns>
+public sealed class RemoveChecklistItemCommandHandler(ChecklistLoader loader, IUnitOfWork unitOfWork, ICurrentUser currentUser, TimeProvider timeProvider)
+    : IRequestHandler<RemoveChecklistItemCommand, long>
+{
+    public async Task<long> Handle(RemoveChecklistItemCommand request, CancellationToken ct)
+    {
+        var task = await loader.ForWriteAsync(request.TaskId, request.ExpectedTaskRowVersion, ct);
+        task.RemoveChecklistItem(request.ItemId, currentUser.UserId, timeProvider.GetUtcNow());
+        await unitOfWork.SaveChangesAsync(ct);
+        return task.RowVersion;
     }
 }

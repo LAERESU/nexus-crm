@@ -27,6 +27,13 @@ public class TaskChecklistEndpointTests(OracleTaskFixture fixture)
         return (client, user, project, (await response.Content.ReadFromJsonAsync<TaskBody>())!.Id);
     }
 
+    private static Task<HttpResponseMessage> Order(HttpClient client, Guid task, long ifMatch, params Guid[] itemIds)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/tasks/{task}/checklist/order") { Content = JsonContent.Create(new { itemIds }) };
+        request.Headers.TryAddWithoutValidation("If-Match", $"\"{ifMatch}\"");
+        return client.SendAsync(request);
+    }
+
     private static async Task<ItemBody> AddAsync(HttpClient client, Guid task, string text)
     {
         var response = await client.PostAsJsonAsync($"/api/v1/tasks/{task}/checklist", new { text });
@@ -42,7 +49,10 @@ public class TaskChecklistEndpointTests(OracleTaskFixture fixture)
         var b = await AddAsync(client, task, "Review");
         var c = await AddAsync(client, task, "Kirim");
 
-        var reordered = await client.PutAsJsonAsync($"/api/v1/tasks/{task}/checklist/order", new { itemIds = new[] { c.Id, a.Id, b.Id } });
+        (await client.PutAsJsonAsync($"/api/v1/tasks/{task}/checklist/order", new { itemIds = new[] { c.Id, a.Id, b.Id } }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "If-Match wajib untuk urutan ulang");
+        (await Order(client, task, a.TaskRowVersion, b.Id, a.Id, c.Id)).StatusCode.Should().Be(HttpStatusCode.Conflict, "tampilan basi");
+        var reordered = await Order(client, task, c.TaskRowVersion, c.Id, a.Id, b.Id);
         reordered.StatusCode.Should().Be(HttpStatusCode.OK, await reordered.Content.ReadAsStringAsync());
 
         // "Reload": permintaan baru dari klien lain membaca urutan dari database.
@@ -54,8 +64,9 @@ public class TaskChecklistEndpointTests(OracleTaskFixture fixture)
         (await client.GetFromJsonAsync<Page>($"/api/v1/tasks/{task}/checklist"))!.Items.Select(i => (i.Text, i.SortOrder))
             .Should().Equal(("Kirim", 1), ("Review", 2));
 
-        (await client.PutAsJsonAsync($"/api/v1/tasks/{task}/checklist/order", new { itemIds = new[] { c.Id } }))
-            .StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, "item hilang dari urutan");
+        var etag = long.Parse((await client.GetAsync($"/api/v1/tasks/{task}/checklist")).Headers.ETag!.Tag.Trim('"'));
+        (await Order(client, task, etag, c.Id)).StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, "item hilang dari urutan");
+        (await client.GetFromJsonAsync<Page>($"/api/v1/tasks/{task}/checklist?page=2&size=1"))!.Items.Select(i => i.Text).Should().Equal("Review");
     }
 
     [Fact]
@@ -91,7 +102,9 @@ public class TaskChecklistEndpointTests(OracleTaskFixture fixture)
         var item = await AddAsync(client, task, "A");
 
         item.TaskRowVersion.Should().Be(before + 1);
-        (await client.GetFromJsonAsync<TaskBody>($"/api/v1/tasks/{task}"))!.RowVersion.Should().Be(before + 1);
+        var response = await client.PatchAsJsonAsync($"/api/v1/tasks/{task}/checklist/{item.Id}", new { isDone = true });
+        response.Headers.ETag!.Tag.Should().Be($"\"{before + 2}\"", "ETag berisi versi tugas terbaru");
+        (await client.GetFromJsonAsync<TaskBody>($"/api/v1/tasks/{task}"))!.RowVersion.Should().Be(before + 2);
     }
 
     [Fact]
