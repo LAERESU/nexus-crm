@@ -16,6 +16,8 @@ public sealed class TaskOutboxMapper : OutboxEventMapper
             id, at, e.TenantId, e.TaskId, e.ProjectId, e.FromStatus.ToLowerInvariant(), e.ToStatus.ToLowerInvariant(), e.ChangedBy, e.ChangedAt));
         Map<TaskAssignedDomainEvent>((e, id, at) =>
             new TaskAssigned(id, at, e.TenantId, e.TaskId, e.ProjectId, e.UserId, e.AssignedBy, e.AssignedAt));
+        Map<TaskCommentedDomainEvent>((e, id, at) =>
+            new TaskCommented(id, at, e.TenantId, e.TaskId, e.ProjectId, e.CommentId, e.AuthorId, e.PostedAt));
         Map<TaskUnassignedDomainEvent>((e, id, at) =>
             new TaskUnassigned(id, at, e.TenantId, e.TaskId, e.ProjectId, e.UserId, e.UnassignedBy, e.UnassignedAt));
     }
