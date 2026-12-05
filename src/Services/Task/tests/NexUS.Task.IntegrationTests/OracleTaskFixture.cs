@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using DotNet.Testcontainers.Builders;
@@ -44,6 +46,9 @@ public sealed class OracleTaskFixture : IAsyncLifetime
 
     private readonly FakePermissionSource _permissions = new();
 
+    /// <summary>Pengganti Project Service (fallback validasi anggota, NX-034).</summary>
+    public FakeProjectService ProjectService { get; } = new();
+
     public WebApplicationFactory<Program> Factory { get; private set; } = default!;
     public string ConnectionString { get; private set; } = default!;
     public string RabbitConnectionString => $"amqp://nexus:nexus_test@{_rabbit.Hostname}:{_rabbit.GetMappedPublicPort(5672)}";
@@ -65,6 +70,9 @@ public sealed class OracleTaskFixture : IAsyncLifetime
                 ["ConnectionStrings:Oracle"] = ConnectionString,
                 ["ConnectionStrings:RabbitMq"] = RabbitConnectionString,
                 ["Services:User:BaseUrl"] = "http://user.invalid",
+                ["Services:Project:BaseUrl"] = "http://project.invalid",
+                ["Services:Project:RetryDelayMilliseconds"] = "10",
+                ["Services:Project:BreakSeconds"] = "1",
             }))
             .ConfigureServices(services =>
             {
@@ -77,6 +85,9 @@ public sealed class OracleTaskFixture : IAsyncLifetime
                 // Pengganti panggilan HTTP ke User Service.
                 services.RemoveAll<IPermissionSource>();
                 services.AddSingleton<IPermissionSource>(_permissions);
+                // Project Service palsu di bawah pipeline Polly yang asli (retry, circuit breaker, timeout).
+                services.AddHttpClient(NexUS.Tasks.Infrastructure.Projects.ProjectServiceClient.HttpClientName)
+                    .ConfigurePrimaryHttpMessageHandler(() => ProjectService);
             }));
         _ = Factory.Server;
     }
@@ -214,6 +225,39 @@ public sealed class OracleTaskFixture : IAsyncLifetime
 
         throw new DirectoryNotFoundException($"Folder {relative} tidak ditemukan dari {AppContext.BaseDirectory}");
     }
+
+/// <summary>
+/// Jawaban <c>GET /api/v1/projects/{id}/members</c> seperti Project Service. <see cref="Down"/> mensimulasikan service mati
+/// (setiap percobaan gagal 503).
+/// </summary>
+public sealed class FakeProjectService : HttpMessageHandler
+{
+    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, string>> _members = new();
+    private int _calls;
+
+    public volatile bool Down;
+
+    public int Calls => _calls;
+
+    public void AddMember(Guid projectId, Guid userId, string role = "member") =>
+        _members.GetOrAdd(projectId, _ => new())[userId] = role;
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _calls);
+        if (Down) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+
+        var segments = request.RequestUri!.AbsolutePath.Trim('/').Split('/');
+        var projectId = Guid.Parse(segments[3]);
+        var items = _members.TryGetValue(projectId, out var members)
+            ? members.Select(m => new { userId = m.Key, role = m.Value }).ToList()
+            : [];
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new { items, page = 1, size = 100, totalCount = items.Count }),
+        });
+    }
+}
 
     private sealed class FakePermissionSource : IPermissionSource
     {

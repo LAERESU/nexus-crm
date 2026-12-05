@@ -54,6 +54,8 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
             // Riwayat baru disimpan lewat navigasi; riwayat lama tidak dimuat bersama tugas.
             e.HasMany(x => x.StatusHistory).WithOne().HasForeignKey(h => h.TaskId);
             e.Navigation(x => x.StatusHistory).UsePropertyAccessMode(PropertyAccessMode.Field);
+            e.Ignore(x => x.AssigneeIds);
+            e.HasMany<TaskAssignee>("_assignees").WithOne().HasForeignKey(x => x.TaskId);
         });
 
         model.Entity<TaskStatusChange>(e =>
@@ -73,7 +75,6 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
             e.ToTable("TASK_ASSIGNEES");
             MapEntity(e);
             e.Property(x => x.TaskId).HasColumnName("TASK_ID");
-            e.HasOne<TaskItem>().WithMany().HasForeignKey(x => x.TaskId);
             e.Property(x => x.UserId).HasColumnName("USER_ID");
             e.Property(x => x.AssignedAt).HasColumnName("ASSIGNED_AT");
             e.Property(x => x.AssignedBy).HasColumnName("ASSIGNED_BY");

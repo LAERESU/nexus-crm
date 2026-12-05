@@ -137,3 +137,48 @@ public sealed class ChangeTaskStatusCommandHandler(
         return await readService.GetAsync(task.PublicId, ct) ?? throw new InvalidOperationException("Tugas yang baru diubah tidak terbaca.");
     }
 }
+
+/// <param name="UserIds">Daftar lengkap assignee (mengganti yang lama), maksimum 20.</param>
+public sealed record SetTaskAssigneesCommand(Guid Id, IReadOnlyList<Guid> UserIds, long ExpectedRowVersion) : IRequest<TaskDto>;
+
+public sealed class SetTaskAssigneesCommandValidator : AbstractValidator<SetTaskAssigneesCommand>
+{
+    public SetTaskAssigneesCommandValidator()
+    {
+        RuleFor(x => x.UserIds).NotNull()
+            .Must(ids => ids.Count <= TaskItem.MaxAssignees).WithMessage($"Assignee tugas maksimal {TaskItem.MaxAssignees} orang.")
+            .Must(ids => ids.All(id => id != Guid.Empty)).WithMessage("ID assignee tidak valid.")
+            .Must(ids => ids.Distinct().Count() == ids.Count).WithMessage("Assignee tidak boleh berulang.");
+        RuleFor(x => x.ExpectedRowVersion).GreaterThanOrEqualTo(0);
+    }
+}
+
+/// <summary>Mengganti assignee; user yang baru ditugaskan harus anggota proyek yang bukan pengamat (422).</summary>
+public sealed class SetTaskAssigneesCommandHandler(
+    ITaskRepository tasks, ITaskReadService readService, TaskGuard guard, IProjectMembership membership, IUnitOfWork unitOfWork,
+    ICurrentUser currentUser, TimeProvider timeProvider)
+    : IRequestHandler<SetTaskAssigneesCommand, TaskDto>
+{
+    public async Task<TaskDto> Handle(SetTaskAssigneesCommand request, CancellationToken ct)
+    {
+        var task = await tasks.FindWithAssigneesAsync(request.Id, ct) ?? throw new NotFoundException("Tugas tidak ditemukan.");
+        await guard.EnsureCanWriteAsync(task.ProjectId, TaskPermissions.Update, ct);
+        unitOfWork.ExpectRowVersion(task, request.ExpectedRowVersion);
+
+        // Hanya user yang baru ditugaskan yang divalidasi: assignee lama yang sudah keluar proyek tetap bisa dipertahankan
+        // atau dilepas tanpa membuat seluruh request gagal.
+        var newcomers = request.UserIds.Except(task.AssigneeIds).ToList();
+        if (newcomers.Count > 0)
+        {
+            var rejected = await membership.FindUnassignableAsync(task.ProjectId, newcomers, ct);
+            if (rejected.Count > 0)
+                throw new DomainException(
+                    $"User berikut bukan anggota proyek (atau hanya pengamat) sehingga tidak bisa ditugaskan: {string.Join(", ", rejected)}.");
+        }
+
+        task.SetAssignees(request.UserIds, currentUser.UserId, timeProvider.GetUtcNow());
+        await unitOfWork.SaveChangesAsync(ct); // juga event TaskAssigned ke outbox
+
+        return await readService.GetAsync(task.PublicId, ct) ?? throw new InvalidOperationException("Tugas yang baru diubah tidak terbaca.");
+    }
+}

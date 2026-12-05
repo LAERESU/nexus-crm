@@ -30,6 +30,7 @@ public sealed class TaskItem : AggregateRoot
 {
     public const int TitleMaxLength = 300;
     public const int DescriptionMaxLength = 20_000;
+    public const int MaxAssignees = 20;
 
     /// <summary>ID publik proyek (milik Project Service).</summary>
     public Guid ProjectId { get; private set; }
@@ -56,6 +57,11 @@ public sealed class TaskItem : AggregateRoot
 
     /// <summary>Perubahan status baru pada instance ini (riwayat yang tersimpan tidak dimuat).</summary>
     public IReadOnlyCollection<TaskStatusChange> StatusHistory => _statusHistory;
+
+    private readonly List<TaskAssignee> _assignees = [];
+
+    /// <summary>Assignee aktif; hanya terisi bila dimuat bersama tugas (repository <c>FindWithAssigneesAsync</c>).</summary>
+    public IReadOnlyList<Guid> AssigneeIds => _assignees.Where(a => !a.IsDeleted).Select(a => a.UserId).ToList();
 
     private TaskItem() { } // untuk EF Core
 
@@ -137,6 +143,33 @@ public sealed class TaskItem : AggregateRoot
     /// <summary>Nama prioritas di API (huruf kecil).</summary>
     public static string ApiName(TaskPriority priority) => ToName(priority).ToLowerInvariant();
 
+    /// <summary>
+    /// Mengganti daftar assignee (maksimum <see cref="MaxAssignees"/>). Assignee yang sudah dimuat harus lengkap. User yang
+    /// baru ditugaskan memicu <c>TaskAssigned</c>; yang dilepas di-soft delete. Keanggotaan proyek divalidasi di use case.
+    /// </summary>
+    /// <returns>User yang baru ditugaskan.</returns>
+    public IReadOnlyList<Guid> SetAssignees(IReadOnlyCollection<Guid> userIds, Guid actorId, DateTimeOffset now)
+    {
+        if (IsDeleted) throw new DomainException("Assignee tugas yang dihapus tidak bisa diubah.");
+        if (actorId == Guid.Empty) throw new DomainException("Pengubah assignee wajib diisi.");
+        if (userIds.Any(id => id == Guid.Empty)) throw new DomainException("ID assignee tidak valid.");
+        var wanted = userIds.Distinct().ToList();
+        if (wanted.Count > MaxAssignees) throw new DomainException($"Assignee tugas maksimal {MaxAssignees} orang.");
+
+        var current = _assignees.Where(a => !a.IsDeleted).ToList();
+        foreach (var removed in current.Where(a => !wanted.Contains(a.UserId))) removed.Remove();
+
+        var added = wanted.Where(id => current.All(a => a.UserId != id)).ToList();
+        foreach (var userId in added)
+        {
+            _assignees.Add(new TaskAssignee(TenantId, userId, actorId, now));
+            AddDomainEvent(new TaskAssignedDomainEvent(TenantId, PublicId, ProjectId, userId, actorId, now));
+        }
+
+        if (added.Count > 0 || current.Any(a => a.IsDeleted)) MarkChildrenChanged();
+        return added;
+    }
+
     /// <summary>Soft delete; mengulang tidak berbuat apa-apa.</summary>
     public void Delete()
     {
@@ -199,6 +232,9 @@ public sealed record TaskUpdatedDomainEvent(long TenantId, Guid TaskId, Guid Pro
 
 public sealed record TaskDeletedDomainEvent(long TenantId, Guid TaskId, Guid ProjectId) : DomainEvent;
 
+public sealed record TaskAssignedDomainEvent(
+    long TenantId, Guid TaskId, Guid ProjectId, Guid UserId, Guid AssignedBy, DateTimeOffset AssignedAt) : DomainEvent;
+
 /// <param name="FromStatus">Nama kolom (huruf besar), mis. <c>IN_PROGRESS</c>.</param>
 public sealed record TaskStatusChangedDomainEvent(
     long TenantId, Guid TaskId, Guid ProjectId, string FromStatus, string ToStatus, Guid ChangedBy, DateTimeOffset ChangedAt) : DomainEvent;
@@ -227,7 +263,7 @@ public sealed class TaskStatusChange : Entity
     }
 }
 
-/// <summary>Assignee satu tugas. Endpoint pengaturannya menyusul di NX-034.</summary>
+/// <summary>Assignee satu tugas (NX-034); dilepas dengan soft delete.</summary>
 public sealed class TaskAssignee : Entity
 {
     public long TaskId { get; private set; }
@@ -239,4 +275,14 @@ public sealed class TaskAssignee : Entity
     public Guid AssignedBy { get; private set; }
 
     private TaskAssignee() { } // untuk EF Core
+
+    internal TaskAssignee(long tenantId, Guid userId, Guid assignedBy, DateTimeOffset assignedAt)
+    {
+        TenantId = tenantId;
+        UserId = userId;
+        AssignedBy = assignedBy;
+        AssignedAt = assignedAt;
+    }
+
+    internal void Remove() => MarkDeleted();
 }

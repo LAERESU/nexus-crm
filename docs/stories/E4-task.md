@@ -39,8 +39,9 @@ Referensi utama: `ARCHITECTURE.md` A.2 (contoh alur assign), B.4, C.2 (TSK_SCHEM
 - **Sprint:** 5 · **SP:** 5 · **Bergantung pada:** NX-032
 - **Langkah:** `PUT /tasks/{id}/assignees` (maks 20), validasi lewat read model dengan fallback HTTP ke Project Service (Polly: timeout 2 detik, retry 2, circuit breaker); event `TaskAssigned`.
 - **Acceptance criteria:**
-  - [ ] Menugaskan bukan anggota proyek → 422.
-  - [ ] Jika Project Service mati, validasi tetap jalan dari read model.
+  - [x] Menugaskan bukan anggota proyek → 422.
+  - [x] Jika Project Service mati, validasi tetap jalan dari read model.
+- **Catatan:** `PUT` mengganti seluruh daftar (kosong = lepas semua) dan wajib `If-Match`. Pengamat proyek juga ditolak (422). Hanya user yang baru ditugaskan yang divalidasi. Read model dipakai lebih dulu; Project Service (`GET /projects/{id}/members`, token user diteruskan) hanya ditanya untuk user yang belum tercatat. Polly lewat paket `Microsoft.Extensions.Http.Resilience` (timeout 2 detik per percobaan, retry 2, circuit breaker). Event `TaskAssigned` dipublikasikan; pelepasan assignee belum punya event. Fallback HTTP untuk proyek yang belum dikenal read model belum dibuat (masih 404).
 
 ---
 

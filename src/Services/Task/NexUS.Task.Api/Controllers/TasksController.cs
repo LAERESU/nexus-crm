@@ -20,6 +20,9 @@ public sealed record UpdateTaskRequest(string Title, string? Description, string
 /// <param name="Status"><c>todo</c>, <c>in_progress</c>, <c>in_review</c>, <c>blocked</c>, <c>done</c>, atau <c>cancelled</c>.</param>
 public sealed record ChangeTaskStatusRequest(string Status);
 
+/// <param name="UserIds">Daftar lengkap assignee (mengganti yang lama), maksimum 20; kosong melepas semua.</param>
+public sealed record SetTaskAssigneesRequest(List<Guid> UserIds);
+
 /// <summary>
 /// Tugas proyek. Hanya anggota proyek yang bisa melihat tugasnya, dan hanya anggota bukan pengamat yang bisa
 /// membuat/mengubah/menghapus; tugas proyek yang diarsipkan hanya bisa dilihat.
@@ -90,6 +93,21 @@ public sealed class TasksController(ISender mediator) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public async Task<TaskDto> ChangeStatus(Guid id, ChangeTaskStatusRequest request, CancellationToken ct) =>
         WithEtag(await mediator.Send(new ChangeTaskStatusCommand(id, request.Status, OptionalIfMatch()), ct));
+
+    /// <summary>
+    /// Mengganti assignee tugas. User yang baru ditugaskan harus anggota proyek yang bukan pengamat (422); dicek dari read
+    /// model, lalu Project Service untuk user yang belum tercatat. Wajib header <c>If-Match</c>.
+    /// </summary>
+    [HttpPut("{id:guid}/assignees")]
+    [Authorize(Policy = Policies.TaskUpdate)]
+    [ProducesResponseType<TaskDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<TaskDto> SetAssignees(Guid id, SetTaskAssigneesRequest request, CancellationToken ct) =>
+        WithEtag(await mediator.Send(new SetTaskAssigneesCommand(id, request.UserIds ?? [], RequireIfMatch()), ct));
 
     /// <summary>Menghapus (soft delete) tugas beserta subtask-nya. Wajib header <c>If-Match</c>.</summary>
     [HttpDelete("{id:guid}")]
