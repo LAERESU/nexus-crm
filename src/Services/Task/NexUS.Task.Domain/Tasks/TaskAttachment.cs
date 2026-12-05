@@ -59,7 +59,10 @@ public sealed class TaskAttachment : AggregateRoot
         if (cleaned.Length > FileNameMaxLength)
         {
             var extension = Path.GetExtension(cleaned);
-            cleaned = cleaned[..(FileNameMaxLength - extension.Length)] + extension;
+            if (extension.Length > 16) extension = string.Empty; // "ekstensi" sepanjang itu bukan ekstensi
+            var stem = cleaned[..(FileNameMaxLength - extension.Length)];
+            if (char.IsHighSurrogate(stem[^1])) stem = stem[..^1]; // jangan memotong pasangan surrogate (emoji)
+            cleaned = stem.TrimEnd() + extension;
         }
 
         return cleaned;

@@ -31,11 +31,9 @@ public sealed class TaskAttachmentsController(ISender mediator) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public async Task<CreatedAtActionResult> Upload(Guid taskId, IFormFile file, CancellationToken ct)
     {
-        // Disalin ke stream yang bisa di-seek (dibaca untuk deteksi tipe lalu diunggah); file > 20 MB sudah ditolak di atas.
-        await using var content = new MemoryStream(capacity: (int)Math.Min(file.Length, TaskAttachment.MaxSizeBytes));
-        await file.CopyToAsync(content, ct);
-
-        var attachment = await mediator.Send(new UploadTaskAttachmentCommand(taskId, file.FileName, content.Length, content), ct);
+        // Form multipart sudah di-buffer ASP.NET Core (memori kecil/berkas sementara) dan stream-nya bisa di-seek: tidak disalin lagi.
+        await using var content = file.OpenReadStream();
+        var attachment = await mediator.Send(new UploadTaskAttachmentCommand(taskId, file.FileName, file.Length, content), ct);
         return CreatedAtAction(nameof(List), new { taskId }, attachment);
     }
 

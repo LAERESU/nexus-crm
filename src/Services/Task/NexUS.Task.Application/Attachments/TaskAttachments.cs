@@ -18,8 +18,8 @@ public interface IFileStorage
 
     Task DeleteAsync(string key, CancellationToken ct);
 
-    /// <summary>URL unduh bertanda tangan yang kedaluwarsa setelah <paramref name="lifetime"/>.</summary>
-    string GetDownloadUrl(string key, string fileName, string contentType, TimeSpan lifetime);
+    /// <summary>URL unduh bertanda tangan yang kedaluwarsa pada <paramref name="expiresAt"/>.</summary>
+    string GetDownloadUrl(string key, string fileName, string contentType, DateTimeOffset expiresAt);
 }
 
 public interface ITaskAttachmentRepository
@@ -86,8 +86,11 @@ public sealed class UploadTaskAttachmentCommandHandler(
             await attachments.AddAsync(attachment, ct);
             await unitOfWork.SaveChangesAsync(ct); // juga event TaskAttachmentAdded ke outbox
         }
-        catch
+        catch (Exception ex) when (ex is ConcurrencyException or DomainException or ValidationException)
         {
+            // Hanya kegagalan yang pasti belum ter-commit: file yang sudah terunggah dihapus lagi. Kegagalan lain (koneksi
+            // putus, batal setelah COMMIT) bisa saja sudah tersimpan, jadi file dibiarkan agar metadata tidak menunjuk file
+            // yang hilang; file yatim lebih aman daripada lampiran rusak.
             try
             {
                 await storage.DeleteAsync(key, CancellationToken.None);
@@ -97,6 +100,11 @@ public sealed class UploadTaskAttachmentCommandHandler(
                 logger.LogWarning(cleanup, "File lampiran {StorageKey} tidak terhapus setelah pencatatan gagal", key);
             }
 
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Pencatatan lampiran {StorageKey} gagal dengan status tidak pasti; file dibiarkan di storage", key);
             throw;
         }
 
@@ -145,6 +153,7 @@ public sealed class GetAttachmentDownloadUrlQueryHandler(
             ?? throw new NotFoundException("Lampiran tidak ditemukan.");
 
         var expiresAt = timeProvider.GetUtcNow() + UrlLifetime;
-        return new DownloadUrlDto(storage.GetDownloadUrl(attachment.StorageKey, attachment.FileName, attachment.ContentType, UrlLifetime), expiresAt);
+        // Satu jam (TimeProvider) untuk tanda tangan URL dan nilai expiresAt yang dikirim ke klien.
+        return new DownloadUrlDto(storage.GetDownloadUrl(attachment.StorageKey, attachment.FileName, attachment.ContentType, expiresAt), expiresAt);
     }
 }

@@ -106,7 +106,7 @@ Legenda status: ⬜ Belum · 🟨 Berjalan · ✅ Selesai · 🟥 Terhambat
 | D3 | Lokasi deployment | K8s on-prem / OpenShift / cloud terkelola | | |
 | D4 | Lisensi Oracle | Partitioning & TDE tersedia? | | |
 | D5 | Stack observability | Grafana (Loki/Tempo/Prometheus) / ELK | | |
-| D6 | Object storage lampiran | MinIO / S3 / Azure Blob | API S3-compatible lewat AWSSDK.S3; lokal RustFS karena image MinIO tidak lagi publik (ADR-0005); produksi S3/MinIO berlisensi tanpa ubah kode | 2026-12-05 |
+| D6 | Object storage lampiran | MinIO / S3 / Azure Blob | API S3-compatible lewat AWSSDK.S3; lokal RustFS (ADR-0005); produksi MinIO/S3 lewat konfigurasi (ADR-0013) | 2026-12-05 |
 
 Setiap keputusan yang sudah diambil dicatat sebagai ADR di `docs/adr/NNNN-judul.md`.
 

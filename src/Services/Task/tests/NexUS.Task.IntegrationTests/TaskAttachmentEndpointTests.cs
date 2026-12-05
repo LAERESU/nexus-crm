@@ -80,11 +80,11 @@ public class TaskAttachmentEndpointTests(OracleTaskFixture fixture)
 
         // Storage yang sama dengan endpoint, tetapi umur URL dipendekkan agar kedaluwarsa bisa diuji tanpa menunggu 5 menit.
         var storage = fixture.Factory.Services.GetRequiredService<IFileStorage>();
-        var shortLived = storage.GetDownloadUrl(key, "a.pdf", "application/pdf", TimeSpan.FromSeconds(1));
+        var shortLived = storage.GetDownloadUrl(key, "a.pdf", "application/pdf", DateTimeOffset.UtcNow.AddSeconds(5));
         using var http = new HttpClient();
         (await http.GetAsync(shortLived)).StatusCode.Should().Be(HttpStatusCode.OK);
 
-        await Task.Delay(TimeSpan.FromSeconds(3));
+        await Task.Delay(TimeSpan.FromSeconds(8));
         (await http.GetAsync(shortLived)).StatusCode.Should().Be(HttpStatusCode.Forbidden, "URL sudah kedaluwarsa");
     }
 

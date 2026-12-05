@@ -51,6 +51,9 @@ public class FileTypeDetectorTests
         Detect("<html><script>x</script>"u8.ToArray()).Should().BeNull();
         Detect(Office("payload.exe")).Should().BeNull("ZIP biasa bukan dokumen Office");
         Detect([0x50, 0x4B, 0x03, 0x04, 1, 2, 3]).Should().BeNull("ZIP rusak");
+        // Header lokal + EOCD palsu yang menunjuk central directory di luar stream.
+        Detect([0x50, 0x4B, 0x03, 0x04, 0, 0, 0, 0, 0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 1, 0, 1, 0, 0xFF, 0xFF, 0, 0, 0xFF, 0xFF, 0xFF, 0x7F, 0, 0])
+            .Should().BeNull("EOCD palsu");
         Detect([]).Should().BeNull();
     }
 
@@ -77,5 +80,9 @@ public class FileTypeDetectorTests
         ((Action)(() => TaskAttachment.Add(task, "a.pdf", "k", TaskAttachment.MaxSizeBytes + 1, "application/pdf", Guid.NewGuid(), DateTimeOffset.UtcNow)))
             .Should().Throw<DomainException>();
         TaskAttachment.CleanFileName(new string('a', 300) + ".pdf").Should().HaveLength(TaskAttachment.FileNameMaxLength).And.EndWith(".pdf");
+        TaskAttachment.CleanFileName("a." + new string('x', 300)).Length.Should().BeLessThanOrEqualTo(TaskAttachment.FileNameMaxLength);
+        var emoji = TaskAttachment.CleanFileName(string.Concat(Enumerable.Repeat("\U0001F600", 200)) + ".png");
+        emoji.Should().EndWith(".png");
+        char.IsHighSurrogate(emoji[^5]).Should().BeFalse("tidak ada surrogate yatim");
     }
 }

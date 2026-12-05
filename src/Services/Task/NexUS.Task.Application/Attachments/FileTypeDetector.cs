@@ -59,8 +59,9 @@ public static class FileTypeDetector
             if (zip.GetEntry("xl/workbook.xml") is not null) return Xlsx;
             return null;
         }
-        catch (InvalidDataException)
+        catch (Exception ex) when (ex is not OutOfMemoryException and not OperationCanceledException)
         {
+            // Arsip rusak/buatan (offset central directory palsu, dsb.) bisa memicu berbagai exception: tetap bukan dokumen sah.
             return null;
         }
         finally

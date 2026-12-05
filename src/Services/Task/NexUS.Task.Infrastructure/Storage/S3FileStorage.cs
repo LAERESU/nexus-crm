@@ -27,6 +27,9 @@ public sealed class S3StorageOptions
     public string? SecretKey { get; set; }
     public string Bucket { get; set; } = "nexus-task-attachments";
     public string Region { get; set; } = "us-east-1";
+
+    /// <summary>Buat bucket bila belum ada (lokal). Produksi: bucket disiapkan saat provisioning (ADR-0013).</summary>
+    public bool CreateBucketIfMissing { get; set; } = true;
 }
 
 public sealed class S3FileStorage : IFileStorage, IDisposable
@@ -35,6 +38,7 @@ public sealed class S3FileStorage : IFileStorage, IDisposable
     private readonly AmazonS3Client _client;
     private readonly AmazonS3Client _publicClient;
     private readonly SemaphoreSlim _bucketLock = new(1, 1);
+    private readonly string _publicUrl;
     private volatile bool _bucketReady;
 
     public S3FileStorage(IOptions<S3StorageOptions> options)
@@ -44,7 +48,8 @@ public sealed class S3FileStorage : IFileStorage, IDisposable
             throw new InvalidOperationException("Storage:S3:ServiceUrl wajib diisi untuk lampiran tugas.");
 
         _client = CreateClient(_options.ServiceUrl);
-        _publicClient = string.IsNullOrWhiteSpace(_options.PublicUrl) ? _client : CreateClient(_options.PublicUrl);
+        _publicUrl = string.IsNullOrWhiteSpace(_options.PublicUrl) ? _options.ServiceUrl : _options.PublicUrl;
+        _publicClient = ReferenceEquals(_publicUrl, _options.ServiceUrl) ? _client : CreateClient(_publicUrl);
     }
 
     private AmazonS3Client CreateClient(string serviceUrl) => new(
@@ -74,15 +79,15 @@ public sealed class S3FileStorage : IFileStorage, IDisposable
     public Task DeleteAsync(string key, CancellationToken ct) =>
         _client.DeleteObjectAsync(new DeleteObjectRequest { BucketName = _options.Bucket, Key = key }, ct);
 
-    public string GetDownloadUrl(string key, string fileName, string contentType, TimeSpan lifetime)
+    public string GetDownloadUrl(string key, string fileName, string contentType, DateTimeOffset expiresAt)
     {
         var request = new GetPreSignedUrlRequest
         {
             BucketName = _options.Bucket,
             Key = key,
             Verb = HttpVerb.GET,
-            Expires = DateTime.UtcNow.Add(lifetime),
-            Protocol = (_options.PublicUrl ?? _options.ServiceUrl)!.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? Protocol.HTTP : Protocol.HTTPS,
+            Expires = expiresAt.UtcDateTime,
+            Protocol = _publicUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? Protocol.HTTP : Protocol.HTTPS,
         };
         // Selalu diunduh sebagai lampiran dengan nama asli, bukan dibuka di browser.
         request.ResponseHeaderOverrides.ContentDisposition = $"attachment; filename*=UTF-8''{Uri.EscapeDataString(fileName)}";
@@ -97,6 +102,13 @@ public sealed class S3FileStorage : IFileStorage, IDisposable
         try
         {
             if (_bucketReady) return;
+            // Bucket yang sudah ada tidak butuh izin CreateBucket (kredensial produksi biasanya tidak punya).
+            if (await Amazon.S3.Util.AmazonS3Util.DoesS3BucketExistV2Async(_client, _options.Bucket) || !_options.CreateBucketIfMissing)
+            {
+                _bucketReady = true;
+                return;
+            }
+
             try
             {
                 await _client.PutBucketAsync(new PutBucketRequest { BucketName = _options.Bucket }, ct);
