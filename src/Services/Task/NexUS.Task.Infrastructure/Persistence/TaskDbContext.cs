@@ -23,6 +23,7 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
     public DbSet<TaskAssignee> TaskAssignees => Set<TaskAssignee>();
     public DbSet<TaskStatusChange> TaskStatusHistory => Set<TaskStatusChange>();
     public DbSet<TaskComment> TaskComments => Set<TaskComment>();
+    public DbSet<TaskAttachment> TaskAttachments => Set<TaskAttachment>();
     public DbSet<ProjectRef> ProjectRefs => Set<ProjectRef>();
     public DbSet<ProjectMemberRef> ProjectMemberRefs => Set<ProjectMemberRef>();
 
@@ -82,6 +83,22 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
             e.Property(x => x.Body).HasColumnName("BODY").HasColumnType("CLOB");
             e.Property(x => x.PostedAt).HasColumnName("POSTED_AT");
             e.Property(x => x.EditedAt).HasColumnName("EDITED_AT");
+            e.HasQueryFilter(x => !x.IsDeleted && x.TenantId == CurrentTenantId);
+        });
+
+        model.Entity<TaskAttachment>(e =>
+        {
+            e.ToTable("TASK_ATTACHMENTS");
+            MapEntity(e);
+            e.Ignore(x => x.DomainEvents);
+            e.Property(x => x.TaskId).HasColumnName("TASK_ID");
+            e.HasOne<TaskItem>().WithMany().HasForeignKey(x => x.TaskId);
+            e.Property(x => x.FileName).HasColumnName("FILE_NAME").HasMaxLength(TaskAttachment.FileNameMaxLength);
+            e.Property(x => x.StorageKey).HasColumnName("STORAGE_KEY").HasMaxLength(300);
+            e.Property(x => x.SizeBytes).HasColumnName("SIZE_BYTES");
+            e.Property(x => x.ContentType).HasColumnName("MIME_TYPE").HasMaxLength(100);
+            e.Property(x => x.UploadedBy).HasColumnName("UPLOADED_BY");
+            e.Property(x => x.UploadedAt).HasColumnName("UPLOADED_AT");
             e.HasQueryFilter(x => !x.IsDeleted && x.TenantId == CurrentTenantId);
         });
 

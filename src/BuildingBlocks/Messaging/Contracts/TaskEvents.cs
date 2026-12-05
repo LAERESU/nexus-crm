@@ -21,6 +21,10 @@ public sealed record TaskCommentEdited(Guid EventId, DateTimeOffset OccurredAt, 
 public sealed record TaskCommentDeleted(Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid CommentId, Guid DeletedBy, DateTimeOffset DeletedAt)
     : IIntegrationEvent;
 
+public sealed record TaskAttachmentAdded(
+    Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, Guid AttachmentId, string FileName, long SizeBytes,
+    Guid UploadedBy, DateTimeOffset UploadedAt) : IIntegrationEvent;
+
 public sealed record TaskUnassigned(
     Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, Guid UserId, Guid UnassignedBy,
     DateTimeOffset UnassignedAt) : IIntegrationEvent;
