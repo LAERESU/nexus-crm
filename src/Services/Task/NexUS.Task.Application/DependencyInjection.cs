@@ -16,6 +16,7 @@ public static class DependencyInjection
         });
         services.AddValidatorsFromAssembly(AssemblyReference.Assembly);
         services.AddScoped<Tasks.TaskGuard>();
+        services.AddScoped<Tasks.ChecklistLoader>();
         return services;
     }
 }

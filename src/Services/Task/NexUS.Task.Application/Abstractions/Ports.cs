@@ -14,6 +14,9 @@ public interface ITaskRepository
     /// <summary>Tugas beserta assignee aktifnya (untuk mengganti assignee).</summary>
     Task<TaskItem?> FindWithAssigneesAsync(Guid publicId, CancellationToken ct);
 
+    /// <summary>Tugas beserta item checklist aktifnya.</summary>
+    Task<TaskItem?> FindWithChecklistAsync(Guid publicId, CancellationToken ct);
+
     /// <summary>Subtask aktif dari tugas <paramref name="parentId"/> (ID internal).</summary>
     Task<IReadOnlyList<TaskItem>> FindSubtasksAsync(long parentId, CancellationToken ct);
 
