@@ -226,39 +226,6 @@ public sealed class OracleTaskFixture : IAsyncLifetime
         throw new DirectoryNotFoundException($"Folder {relative} tidak ditemukan dari {AppContext.BaseDirectory}");
     }
 
-/// <summary>
-/// Jawaban <c>GET /api/v1/projects/{id}/members</c> seperti Project Service. <see cref="Down"/> mensimulasikan service mati
-/// (setiap percobaan gagal 503).
-/// </summary>
-public sealed class FakeProjectService : HttpMessageHandler
-{
-    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, string>> _members = new();
-    private int _calls;
-
-    public volatile bool Down;
-
-    public int Calls => _calls;
-
-    public void AddMember(Guid projectId, Guid userId, string role = "member") =>
-        _members.GetOrAdd(projectId, _ => new())[userId] = role;
-
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        Interlocked.Increment(ref _calls);
-        if (Down) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
-
-        var segments = request.RequestUri!.AbsolutePath.Trim('/').Split('/');
-        var projectId = Guid.Parse(segments[3]);
-        var items = _members.TryGetValue(projectId, out var members)
-            ? members.Select(m => new { userId = m.Key, role = m.Value }).ToList()
-            : [];
-        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-        {
-            Content = JsonContent.Create(new { items, page = 1, size = 100, totalCount = items.Count }),
-        });
-    }
-}
-
     private sealed class FakePermissionSource : IPermissionSource
     {
         private readonly ConcurrentDictionary<(long, Guid), IReadOnlyList<GrantedPermission>> _granted = new();
@@ -300,4 +267,46 @@ public sealed class OracleCollection : ICollectionFixture<OracleTaskFixture>
 public sealed class TaskApiFactory : WebApplicationFactory<Program>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder) => builder.UseSetting("Services:User:BaseUrl", "http://user.invalid");
+}
+
+/// <summary>
+/// Jawaban <c>GET /api/v1/projects/{id}/members</c> seperti Project Service. <see cref="Down"/> mensimulasikan service mati
+/// (setiap percobaan gagal 503).
+/// </summary>
+public sealed class FakeProjectService : HttpMessageHandler
+{
+    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<Guid, string>> _members = new();
+    private int _calls;
+
+    public volatile bool Down;
+
+    /// <summary>Bila diisi, setiap jawaban memakai status dan isi ini (mis. 403 atau JSON rusak).</summary>
+    public (HttpStatusCode Status, string Body)? Override;
+
+    public int Calls => _calls;
+
+    private readonly ConcurrentDictionary<Guid, bool> _inactive = new();
+
+    public void AddMember(Guid projectId, Guid userId, string role = "member", bool isActive = true)
+    {
+        _members.GetOrAdd(projectId, _ => new())[userId] = role;
+        if (!isActive) _inactive[userId] = true;
+    }
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        Interlocked.Increment(ref _calls);
+        if (Down) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        if (Override is { } o) return Task.FromResult(new HttpResponseMessage(o.Status) { Content = new StringContent(o.Body, System.Text.Encoding.UTF8, "application/json") });
+
+        var segments = request.RequestUri!.AbsolutePath.Trim('/').Split('/');
+        var projectId = Guid.Parse(segments[3]);
+        var items = _members.TryGetValue(projectId, out var members)
+            ? members.Select(m => new { userId = m.Key, role = m.Value, isActive = !_inactive.ContainsKey(m.Key) }).ToList()
+            : [];
+        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new { items, page = 1, size = 100, totalCount = items.Count }),
+        });
+    }
 }

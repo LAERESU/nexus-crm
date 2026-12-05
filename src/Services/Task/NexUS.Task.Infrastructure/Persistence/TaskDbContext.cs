@@ -149,5 +149,10 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
         {
             throw new ConcurrencyException($"Data diubah oleh proses lain: {ex.Entries.Count} entitas bentrok.");
         }
+        catch (DbUpdateException ex) when (ex.InnerException is Oracle.ManagedDataAccess.Client.OracleException { Number: 1 })
+        {
+            // Unique violation (mis. UX_TASK_ASSIGNEES_TASK_USER saat dua request menugaskan user yang sama bersamaan).
+            throw new ConcurrencyException("Data diubah oleh proses lain bersamaan; muat ulang lalu coba lagi.");
+        }
     }
 }

@@ -1,4 +1,6 @@
+using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -6,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using NexUS.BuildingBlocks.Observability;
 using NexUS.Tasks.Application.Abstractions;
 using NexUS.Tasks.Domain.Projects;
 using NexUS.Tasks.Infrastructure.Persistence;
@@ -33,20 +36,30 @@ public sealed class ProjectServiceOptions
     public int BreakSeconds { get; set; } = 30;
 }
 
+/// <summary>Project Service tidak memberi jawaban yang bisa dipakai; <see cref="Reason"/> untuk log.</summary>
+public sealed class ProjectServiceUnavailableException(string reason, Exception? inner = null) : Exception(reason, inner)
+{
+    public string Reason => Message;
+}
+
 /// <summary>Anggota proyek menurut Project Service (<c>GET /api/v1/projects/{id}/members</c>).</summary>
 public sealed class ProjectServiceClient(IHttpClientFactory httpClients, IHttpContextAccessor accessor, IOptions<ProjectServiceOptions> options)
 {
     public const string HttpClientName = "nexus-project-service";
-    private const int PageSize = 100;
-    private const int MaxPages = 20;
+    public const int PageSize = 100;
+    public const int MaxPages = 50;
 
-    private sealed record MemberPage(List<Member> Items, long TotalCount);
+    private sealed record MemberPage(List<Member>? Items, long TotalCount);
 
-    private sealed record Member(Guid UserId, string Role);
+    private sealed record Member(Guid UserId, string? Role, bool? IsActive);
 
     public bool IsConfigured => !string.IsNullOrWhiteSpace(options.Value.BaseUrl);
 
-    /// <summary>User yang bisa ditugaskan (anggota bukan pengamat). Melempar bila Project Service gagal dihubungi.</summary>
+    /// <summary>
+    /// User yang bisa ditugaskan: anggota bukan pengamat yang tidak diketahui nonaktif. Melempar
+    /// <see cref="ProjectServiceUnavailableException"/> bila jawabannya tidak bisa dipakai (ditolak, tidak dikenal, isi rusak,
+    /// atau terlalu banyak anggota), dan exception HTTP/Polly bila service gagal dihubungi.
+    /// </summary>
     public async Task<IReadOnlySet<Guid>> GetAssignableMembersAsync(Guid projectId, CancellationToken ct)
     {
         // Token user diteruskan: Project Service memeriksa sendiri hak baca user atas proyek ini.
@@ -54,21 +67,37 @@ public sealed class ProjectServiceClient(IHttpClientFactory httpClients, IHttpCo
         var client = httpClients.CreateClient(HttpClientName);
         var result = new HashSet<Guid>();
 
-        for (var page = 1; page <= MaxPages; page++)
+        for (var page = 1; ; page++)
         {
+            if (page > MaxPages)
+                throw new ProjectServiceUnavailableException($"anggota proyek lebih dari {MaxPages * PageSize}; daftar tidak dibaca lengkap");
+
             using var request = new HttpRequestMessage(HttpMethod.Get, $"api/v1/projects/{projectId:D}/members?page={page}&size={PageSize}");
             if (!string.IsNullOrWhiteSpace(authorization)) request.Headers.TryAddWithoutValidation("Authorization", authorization);
 
             using var response = await client.SendAsync(request, ct);
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
+                throw new ProjectServiceUnavailableException($"Project Service menolak permintaan ({(int)response.StatusCode})");
             response.EnsureSuccessStatusCode();
-            var body = await response.Content.ReadFromJsonAsync<MemberPage>(ct) ?? new MemberPage([], 0);
-            foreach (var member in body.Items.Where(m => !string.Equals(m.Role, "viewer", StringComparison.OrdinalIgnoreCase)))
+
+            MemberPage? body;
+            try
+            {
+                body = await response.Content.ReadFromJsonAsync<MemberPage>(ct);
+            }
+            catch (Exception ex) when (ex is JsonException or NotSupportedException)
+            {
+                throw new ProjectServiceUnavailableException("isi jawaban Project Service tidak valid", ex);
+            }
+
+            if (body?.Items is null) throw new ProjectServiceUnavailableException("jawaban Project Service tanpa daftar anggota");
+
+            foreach (var member in body.Items.Where(m =>
+                         !string.Equals(m.Role, "viewer", StringComparison.OrdinalIgnoreCase) && m.IsActive != false))
                 result.Add(member.UserId);
 
-            if ((long)page * PageSize >= body.TotalCount) break;
+            if ((long)page * PageSize >= body.TotalCount) return result;
         }
-
-        return result;
     }
 }
 
@@ -90,6 +119,12 @@ public sealed class ProjectMembership(TaskDbContext db, ProjectServiceClient pro
         {
             var remote = await projectService.GetAssignableMembersAsync(projectId, ct);
             return missing.Where(id => !remote.Contains(id)).ToList();
+        }
+        catch (ProjectServiceUnavailableException ex)
+        {
+            logger.LogWarning("Jawaban Project Service untuk proyek {ProjectId} tidak bisa dipakai ({Reason}); memakai read model",
+                projectId, ex.Reason);
+            return missing;
         }
         catch (Exception ex) when (ex is HttpRequestException or BrokenCircuitException or TimeoutRejectedException
                                        or TaskCanceledException { CancellationToken.IsCancellationRequested: false })
@@ -116,6 +151,7 @@ public static class ProjectServiceClientExtensions
                 var options = sp.GetRequiredService<IOptions<ProjectServiceOptions>>().Value;
                 if (!string.IsNullOrWhiteSpace(options.BaseUrl)) client.BaseAddress = new Uri(options.BaseUrl.TrimEnd('/') + "/");
             })
+            .AddCorrelationIdPropagation() // X-Correlation-Id ikut diteruskan (CONTEXT.md bagian 6)
             .AddResilienceHandler("project-service", (pipeline, context) =>
             {
                 var options = context.ServiceProvider.GetRequiredService<IOptions<ProjectServiceOptions>>().Value;

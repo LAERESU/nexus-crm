@@ -111,6 +111,43 @@ public class TaskAssigneeEndpointTests(OracleTaskFixture fixture)
     }
 
     [Fact]
+    public async Task Jawaban_Project_Service_ditolak_atau_rusak_kembali_ke_read_model_dan_anggota_nonaktif_ditolak()
+    {
+        var (client, _, project, task) = await NewTaskAsync();
+        var pending = Guid.NewGuid();
+        fixture.ProjectService.AddMember(project, pending);
+
+        foreach (var answer in new[] { (HttpStatusCode.Forbidden, "{}"), (HttpStatusCode.OK, "<html>bukan json</html>"), (HttpStatusCode.OK, "{}") })
+        {
+            fixture.ProjectService.Override = answer;
+            try
+            {
+                (await PutAsync(client, task, task.RowVersion, pending)).StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, $"{answer}");
+            }
+            finally
+            {
+                fixture.ProjectService.Override = null;
+            }
+        }
+
+        var inactive = Guid.NewGuid();
+        fixture.ProjectService.AddMember(project, inactive, isActive: false);
+        (await PutAsync(client, task, task.RowVersion, inactive)).StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, "nonaktif");
+    }
+
+    [Fact]
+    public async Task Tanpa_field_userIds_ditolak_400_bukan_melepas_semua()
+    {
+        var (client, manager, _, task) = await NewTaskAsync();
+        var assigned = (await (await PutAsync(client, task, task.RowVersion, manager)).Content.ReadFromJsonAsync<TaskBody>())!;
+
+        var request = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/tasks/{task.Id}/assignees") { Content = JsonContent.Create(new { assigneeIds = new[] { manager } }) };
+        request.Headers.TryAddWithoutValidation("If-Match", $"\"{assigned.RowVersion}\"");
+        (await client.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await client.GetFromJsonAsync<TaskBody>($"/api/v1/tasks/{task.Id}"))!.AssigneeIds.Should().Equal(manager);
+    }
+
+    [Fact]
     public async Task Lebih_dari_20_assignee_dan_tanpa_If_Match_ditolak_400()
     {
         var (client, _, _, task) = await NewTaskAsync();

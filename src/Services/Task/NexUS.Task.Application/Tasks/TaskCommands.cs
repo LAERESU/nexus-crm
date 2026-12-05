@@ -139,16 +139,17 @@ public sealed class ChangeTaskStatusCommandHandler(
 }
 
 /// <param name="UserIds">Daftar lengkap assignee (mengganti yang lama), maksimum 20.</param>
-public sealed record SetTaskAssigneesCommand(Guid Id, IReadOnlyList<Guid> UserIds, long ExpectedRowVersion) : IRequest<TaskDto>;
+/// <remarks>Null (field tidak dikirim/salah nama) ditolak 400, agar tidak diam-diam melepas semua assignee.</remarks>
+public sealed record SetTaskAssigneesCommand(Guid Id, IReadOnlyList<Guid>? UserIds, long ExpectedRowVersion) : IRequest<TaskDto>;
 
 public sealed class SetTaskAssigneesCommandValidator : AbstractValidator<SetTaskAssigneesCommand>
 {
     public SetTaskAssigneesCommandValidator()
     {
-        RuleFor(x => x.UserIds).NotNull()
-            .Must(ids => ids.Count <= TaskItem.MaxAssignees).WithMessage($"Assignee tugas maksimal {TaskItem.MaxAssignees} orang.")
-            .Must(ids => ids.All(id => id != Guid.Empty)).WithMessage("ID assignee tidak valid.")
-            .Must(ids => ids.Distinct().Count() == ids.Count).WithMessage("Assignee tidak boleh berulang.");
+        RuleFor(x => x.UserIds).Cascade(CascadeMode.Stop).NotNull().WithMessage("Field userIds wajib dikirim ([] untuk melepas semua).")
+            .Must(ids => ids!.Count <= TaskItem.MaxAssignees).WithMessage($"Assignee tugas maksimal {TaskItem.MaxAssignees} orang.")
+            .Must(ids => ids!.All(id => id != Guid.Empty)).WithMessage("ID assignee tidak valid.")
+            .Must(ids => ids!.Distinct().Count() == ids!.Count).WithMessage("Assignee tidak boleh berulang.");
         RuleFor(x => x.ExpectedRowVersion).GreaterThanOrEqualTo(0);
     }
 }
@@ -167,7 +168,8 @@ public sealed class SetTaskAssigneesCommandHandler(
 
         // Hanya user yang baru ditugaskan yang divalidasi: assignee lama yang sudah keluar proyek tetap bisa dipertahankan
         // atau dilepas tanpa membuat seluruh request gagal.
-        var newcomers = request.UserIds.Except(task.AssigneeIds).ToList();
+        var userIds = request.UserIds!; // sudah divalidasi
+        var newcomers = userIds.Except(task.AssigneeIds).ToList();
         if (newcomers.Count > 0)
         {
             var rejected = await membership.FindUnassignableAsync(task.ProjectId, newcomers, ct);
@@ -176,7 +178,7 @@ public sealed class SetTaskAssigneesCommandHandler(
                     $"User berikut bukan anggota proyek (atau hanya pengamat) sehingga tidak bisa ditugaskan: {string.Join(", ", rejected)}.");
         }
 
-        task.SetAssignees(request.UserIds, currentUser.UserId, timeProvider.GetUtcNow());
+        task.SetAssignees(userIds, currentUser.UserId, timeProvider.GetUtcNow());
         await unitOfWork.SaveChangesAsync(ct); // juga event TaskAssigned ke outbox
 
         return await readService.GetAsync(task.PublicId, ct) ?? throw new InvalidOperationException("Tugas yang baru diubah tidak terbaca.");

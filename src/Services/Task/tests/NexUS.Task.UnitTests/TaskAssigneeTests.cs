@@ -32,6 +32,8 @@ public class TaskAssigneeTests
         task.SetAssignees([b, c], Actor, Now).Should().Equal(c);
         task.AssigneeIds.Should().BeEquivalentTo([b, c]);
         task.DomainEvents.OfType<TaskAssignedDomainEvent>().Should().ContainSingle().Which.UserId.Should().Be(c);
+        task.DomainEvents.OfType<TaskUnassignedDomainEvent>().Should().ContainSingle().Which.Should().Match<TaskUnassignedDomainEvent>(
+            e => e.UserId == a && e.UnassignedBy == Actor);
     }
 
     [Fact]

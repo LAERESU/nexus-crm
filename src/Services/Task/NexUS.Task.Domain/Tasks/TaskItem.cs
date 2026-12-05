@@ -145,7 +145,7 @@ public sealed class TaskItem : AggregateRoot
 
     /// <summary>
     /// Mengganti daftar assignee (maksimum <see cref="MaxAssignees"/>). Assignee yang sudah dimuat harus lengkap. User yang
-    /// baru ditugaskan memicu <c>TaskAssigned</c>; yang dilepas di-soft delete. Keanggotaan proyek divalidasi di use case.
+    /// baru ditugaskan memicu <c>TaskAssigned</c>; yang dilepas di-soft delete dan memicu <c>TaskUnassigned</c>. Keanggotaan proyek divalidasi di use case.
     /// </summary>
     /// <returns>User yang baru ditugaskan.</returns>
     public IReadOnlyList<Guid> SetAssignees(IReadOnlyCollection<Guid> userIds, Guid actorId, DateTimeOffset now)
@@ -157,7 +157,11 @@ public sealed class TaskItem : AggregateRoot
         if (wanted.Count > MaxAssignees) throw new DomainException($"Assignee tugas maksimal {MaxAssignees} orang.");
 
         var current = _assignees.Where(a => !a.IsDeleted).ToList();
-        foreach (var removed in current.Where(a => !wanted.Contains(a.UserId))) removed.Remove();
+        foreach (var removed in current.Where(a => !wanted.Contains(a.UserId)))
+        {
+            removed.Remove();
+            AddDomainEvent(new TaskUnassignedDomainEvent(TenantId, PublicId, ProjectId, removed.UserId, actorId, now));
+        }
 
         var added = wanted.Where(id => current.All(a => a.UserId != id)).ToList();
         foreach (var userId in added)
@@ -234,6 +238,9 @@ public sealed record TaskDeletedDomainEvent(long TenantId, Guid TaskId, Guid Pro
 
 public sealed record TaskAssignedDomainEvent(
     long TenantId, Guid TaskId, Guid ProjectId, Guid UserId, Guid AssignedBy, DateTimeOffset AssignedAt) : DomainEvent;
+
+public sealed record TaskUnassignedDomainEvent(
+    long TenantId, Guid TaskId, Guid ProjectId, Guid UserId, Guid UnassignedBy, DateTimeOffset UnassignedAt) : DomainEvent;
 
 /// <param name="FromStatus">Nama kolom (huruf besar), mis. <c>IN_PROGRESS</c>.</param>
 public sealed record TaskStatusChangedDomainEvent(

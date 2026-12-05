@@ -20,8 +20,8 @@ public sealed record UpdateTaskRequest(string Title, string? Description, string
 /// <param name="Status"><c>todo</c>, <c>in_progress</c>, <c>in_review</c>, <c>blocked</c>, <c>done</c>, atau <c>cancelled</c>.</param>
 public sealed record ChangeTaskStatusRequest(string Status);
 
-/// <param name="UserIds">Daftar lengkap assignee (mengganti yang lama), maksimum 20; kosong melepas semua.</param>
-public sealed record SetTaskAssigneesRequest(List<Guid> UserIds);
+/// <param name="UserIds">Wajib: daftar lengkap assignee (mengganti yang lama), maksimum 20; <c>[]</c> melepas semua.</param>
+public sealed record SetTaskAssigneesRequest(List<Guid>? UserIds);
 
 /// <summary>
 /// Tugas proyek. Hanya anggota proyek yang bisa melihat tugasnya, dan hanya anggota bukan pengamat yang bisa
@@ -107,7 +107,7 @@ public sealed class TasksController(ISender mediator) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status422UnprocessableEntity)]
     public async Task<TaskDto> SetAssignees(Guid id, SetTaskAssigneesRequest request, CancellationToken ct) =>
-        WithEtag(await mediator.Send(new SetTaskAssigneesCommand(id, request.UserIds ?? [], RequireIfMatch()), ct));
+        WithEtag(await mediator.Send(new SetTaskAssigneesCommand(id, request.UserIds, RequireIfMatch()), ct));
 
     /// <summary>Menghapus (soft delete) tugas beserta subtask-nya. Wajib header <c>If-Match</c>.</summary>
     [HttpDelete("{id:guid}")]
