@@ -58,6 +58,8 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
             e.Navigation(x => x.StatusHistory).UsePropertyAccessMode(PropertyAccessMode.Field);
             e.Ignore(x => x.AssigneeIds);
             e.HasMany<TaskAssignee>("_assignees").WithOne().HasForeignKey(x => x.TaskId);
+            e.Ignore(x => x.Checklist);
+            e.HasMany<TaskChecklistItem>("_checklist").WithOne().HasForeignKey(x => x.TaskId);
         });
 
         model.Entity<TaskStatusChange>(e =>
@@ -99,6 +101,20 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
             e.Property(x => x.ContentType).HasColumnName("MIME_TYPE").HasMaxLength(100);
             e.Property(x => x.UploadedBy).HasColumnName("UPLOADED_BY");
             e.Property(x => x.UploadedAt).HasColumnName("UPLOADED_AT");
+            e.HasQueryFilter(x => !x.IsDeleted && x.TenantId == CurrentTenantId);
+        });
+
+        model.Entity<TaskChecklistItem>(e =>
+        {
+            e.ToTable("TASK_CHECKLIST_ITEMS");
+            MapEntity(e);
+            e.Property(x => x.TaskId).HasColumnName("TASK_ID");
+            e.Property(x => x.Text).HasColumnName("TEXT").HasMaxLength(TaskChecklistItem.TextMaxLength);
+            e.Property(x => x.SortOrder).HasColumnName("SORT_ORDER");
+            e.Property(x => x.IsDone).HasColumnName("IS_DONE").HasColumnType("NUMBER(1)");
+            e.Property(x => x.DoneBy).HasColumnName("DONE_BY");
+            e.Property(x => x.DoneAt).HasColumnName("DONE_AT");
+            e.Property(x => x.SopStepId).HasColumnName("SOP_STEP_ID");
             e.HasQueryFilter(x => !x.IsDeleted && x.TenantId == CurrentTenantId);
         });
 

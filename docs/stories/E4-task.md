@@ -68,8 +68,9 @@ Referensi utama: `ARCHITECTURE.md` A.2 (contoh alur assign), B.4, C.2 (TSK_SCHEM
 - **Sprint:** 5 · **SP:** 3 · **Bergantung pada:** NX-032
 - **Langkah:** tabel `TASK_CHECKLIST_ITEMS` (kolom `SOP_STEP_ID` nullable disiapkan untuk NX-054); endpoint tambah, centang, urutkan ulang, hapus.
 - **Acceptance criteria:**
-  - [ ] Urutan item bertahan setelah reload.
-  - [ ] Item yang dicentang mencatat `DONE_BY` dan `DONE_AT`.
+  - [x] Urutan item bertahan setelah reload.
+  - [x] Item yang dicentang mencatat `DONE_BY` dan `DONE_AT`.
+- **Catatan:** checklist bagian dari aggregate tugas (maks 100 item, teks maks 500 karakter, disanitasi); setiap perubahan menaikkan versi tugas sehingga perubahan bersamaan → 409 (tanpa If-Match). Urutan 1..n dirapatkan saat hapus; `PUT /checklist/order` wajib memuat semua item (selain itu 422). Batal centang mengosongkan `DONE_BY`/`DONE_AT` (dijaga CHECK constraint). `SOP_STEP_ID` berisi ID publik langkah SOP (RAW(16)). Belum ada event perubahan checklist.
 
 ---
 
