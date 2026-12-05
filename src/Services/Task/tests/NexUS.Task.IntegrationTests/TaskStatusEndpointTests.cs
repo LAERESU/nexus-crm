@@ -40,19 +40,11 @@ public class TaskStatusEndpointTests(OracleTaskFixture fixture)
 
     private async Task<List<string>> HistoryAsync(Guid taskId)
     {
-        var count = Convert.ToInt32(await fixture.ScalarAsync(
-            "SELECT COUNT(*) FROM TASK_STATUS_HISTORY h JOIN TASKS t ON t.ID = h.TASK_ID WHERE t.PUBLIC_ID = :id",
-            OracleTaskFixture.Raw("id", taskId)));
-        var rows = new List<string>();
-        for (var i = 1; i <= count; i++)
-        {
-            rows.Add((string)(await fixture.ScalarAsync(
-                "SELECT FROM_STATUS || '>' || TO_STATUS FROM (SELECT h.FROM_STATUS, h.TO_STATUS, ROW_NUMBER() OVER (ORDER BY h.ID) RN " +
-                "FROM TASK_STATUS_HISTORY h JOIN TASKS t ON t.ID = h.TASK_ID WHERE t.PUBLIC_ID = :id) WHERE RN = " + i,
-                OracleTaskFixture.Raw("id", taskId)))!);
-        }
-
-        return rows;
+        var joined = await fixture.ScalarAsync(
+            "SELECT LISTAGG(h.FROM_STATUS || '>' || h.TO_STATUS, ',') WITHIN GROUP (ORDER BY h.ID) " +
+            "FROM TASK_STATUS_HISTORY h JOIN TASKS t ON t.ID = h.TASK_ID WHERE t.PUBLIC_ID = :id",
+            OracleTaskFixture.Raw("id", taskId));
+        return joined is string s ? [.. s.Split(',')] : [];
     }
 
     [Fact]
@@ -109,15 +101,64 @@ public class TaskStatusEndpointTests(OracleTaskFixture fixture)
     }
 
     [Fact]
+    public async Task Blocked_kembali_hanya_ke_status_sebelumnya_dan_if_match_bintang_atau_lemah_diterima()
+    {
+        var (client, _, _, task) = await NewTaskAsync();
+        await MovedAsync(client, task.Id, "in_progress");
+        var blocked = await MovedAsync(client, task.Id, "blocked");
+
+        (await PatchAsync(client, task.Id, "in_review")).StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity, "tidak boleh melompati alur");
+
+        var request = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/tasks/{task.Id}/status") { Content = JsonContent.Create(new { status = "in_progress" }) };
+        request.Headers.TryAddWithoutValidation("If-Match", $"W/\"{blocked.RowVersion}\"");
+        (await client.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var star = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/tasks/{task.Id}/status") { Content = JsonContent.Create(new { status = "in_review" }) };
+        star.Headers.TryAddWithoutValidation("If-Match", "*");
+        (await client.SendAsync(star)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Perubahan_status_dipublikasikan_ke_RabbitMQ_dengan_nama_status_API()
+    {
+        var connection = await new RabbitMQ.Client.ConnectionFactory { Uri = new Uri(fixture.RabbitConnectionString) }.CreateConnectionAsync();
+        await using var _ = connection;
+        var channel = await connection.CreateChannelAsync();
+        await using var __ = channel;
+        await NexUS.BuildingBlocks.Messaging.EventBusTopology.DeclareExchangeAsync(channel, default);
+        var queue = (await channel.QueueDeclareAsync(string.Empty, durable: false, exclusive: true, autoDelete: true)).QueueName;
+        await channel.QueueBindAsync(queue, NexUS.BuildingBlocks.Messaging.EventBusTopology.Exchange, "TaskStatusChanged");
+
+        var (client, user, project, task) = await NewTaskAsync();
+        await MovedAsync(client, task.Id, "in_progress");
+
+        var until = DateTime.UtcNow.AddSeconds(120);
+        while (DateTime.UtcNow < until)
+        {
+            if (await channel.BasicGetAsync(queue, autoAck: true) is { } message)
+            {
+                var body = System.Text.Encoding.UTF8.GetString(message.Body.Span);
+                if (!body.Contains(task.Id.ToString(), StringComparison.OrdinalIgnoreCase)) continue;
+                var evt = System.Text.Json.JsonSerializer.Deserialize<NexUS.BuildingBlocks.Messaging.Contracts.TaskStatusChanged>(
+                    body, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+                evt.Should().Match<NexUS.BuildingBlocks.Messaging.Contracts.TaskStatusChanged>(e =>
+                    e.TenantId == A && e.ProjectId == project && e.FromStatus == "todo" && e.ToStatus == "in_progress" && e.ChangedBy == user);
+                return;
+            }
+
+            await Task.Delay(250);
+        }
+
+        throw new TimeoutException("TaskStatusChanged tidak tiba di RabbitMQ.");
+    }
+
+    [Fact]
     public async Task Pengamat_dan_proyek_arsip_tidak_bisa_mengubah_status()
     {
         var (client, _, project, task) = await NewTaskAsync();
 
         var viewer = fixture.NewUser(A);
-        await fixture.ExecuteAsync(
-            "INSERT INTO PROJECT_MEMBER_REFS (TENANT_ID, PROJECT_ID, USER_ID, PROJECT_ROLE, LAST_EVENT_AT, CREATED_AT, CREATED_BY) " +
-            "VALUES (:tnt, :p, :u, 'VIEWER', SYSTIMESTAMP, SYSTIMESTAMP, 0)",
-            new Oracle.ManagedDataAccess.Client.OracleParameter("tnt", A), OracleTaskFixture.Raw("p", project), OracleTaskFixture.Raw("u", viewer));
+        await fixture.AddMemberAsync(A, project, viewer, "VIEWER");
         (await PatchAsync(fixture.ClientAs(A, viewer), task.Id, "in_progress")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
         await fixture.ExecuteAsync("UPDATE PROJECT_REF SET IS_ARCHIVED = 1 WHERE PROJECT_ID = :p", OracleTaskFixture.Raw("p", project));

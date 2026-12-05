@@ -9,59 +9,66 @@ public class TaskStatusTests
 {
     private static readonly Guid Actor = Guid.NewGuid();
     private static readonly DateTimeOffset Now = new(2026, 11, 22, 9, 0, 0, TimeSpan.Zero);
+    private static readonly S[] Active = [S.Todo, S.InProgress, S.InReview];
 
-    /// <summary>Transisi yang diizinkan menurut story NX-033; semua pasangan lain harus ditolak.</summary>
+    /// <summary>Transisi dari status selain BLOCKED yang diizinkan menurut story NX-033; pasangan lain ditolak.</summary>
     private static readonly HashSet<(S From, S To)> Allowed =
     [
         (S.Todo, S.InProgress), (S.InProgress, S.InReview), (S.InReview, S.Done),
         (S.Todo, S.Blocked), (S.InProgress, S.Blocked), (S.InReview, S.Blocked),
-        (S.Blocked, S.Todo), (S.Blocked, S.InProgress), (S.Blocked, S.InReview),
-        (S.Todo, S.Cancelled), (S.InProgress, S.Cancelled), (S.InReview, S.Cancelled), (S.Blocked, S.Cancelled),
+        (S.Todo, S.Cancelled), (S.InProgress, S.Cancelled), (S.InReview, S.Cancelled),
         (S.Done, S.InProgress),
     ];
 
-    public static TheoryData<S, S> AllPairs()
+    /// <summary>Semua pasangan dari status selain BLOCKED (25 pasangan).</summary>
+    public static TheoryData<S, S> PairsFromNonBlocked()
     {
         var data = new TheoryData<S, S>();
-        foreach (var from in Enum.GetValues<S>())
-        foreach (var to in Enum.GetValues<S>())
-            if (from != to) data.Add(from, to);
+        foreach (var from in Enum.GetValues<S>().Where(s => s != S.Blocked))
+        foreach (var to in Enum.GetValues<S>().Where(s => s != from))
+            data.Add(from, to);
+        return data;
+    }
+
+    /// <summary>Setiap status asal sebelum diblokir dikali setiap status tujuan dari BLOCKED (3 × 5 pasangan).</summary>
+    public static TheoryData<S, S> PairsFromBlocked()
+    {
+        var data = new TheoryData<S, S>();
+        foreach (var blockedFrom in Active)
+        foreach (var to in Enum.GetValues<S>().Where(s => s != S.Blocked))
+            data.Add(blockedFrom, to);
         return data;
     }
 
     private static TaskItem NewTask() =>
         TaskItem.Create(7, Guid.NewGuid(), null, "Tugas", null, TaskPriority.Medium, null, Guid.NewGuid());
 
-    /// <summary>Membawa tugas ke <paramref name="target"/> lewat jalur yang sah.</summary>
-    private static TaskItem TaskIn(S target)
+    private static S[] PathTo(S target) => target switch
+    {
+        S.Todo => [],
+        S.InProgress => [S.InProgress],
+        S.InReview => [S.InProgress, S.InReview],
+        S.Done => [S.InProgress, S.InReview, S.Done],
+        S.Cancelled => [S.Cancelled],
+        _ => throw new ArgumentOutOfRangeException(nameof(target)),
+    };
+
+    /// <summary>Membawa tugas ke <paramref name="target"/> lewat jalur yang sah; BLOCKED dicapai dari <paramref name="blockedFrom"/>.</summary>
+    private static TaskItem TaskIn(S target, S blockedFrom = S.Todo)
     {
         var task = NewTask();
-        S[] path = target switch
-        {
-            S.Todo => [],
-            S.InProgress => [S.InProgress],
-            S.InReview => [S.InProgress, S.InReview],
-            S.Done => [S.InProgress, S.InReview, S.Done],
-            S.Blocked => [S.Blocked],
-            S.Cancelled => [S.Cancelled],
-            _ => throw new ArgumentOutOfRangeException(nameof(target)),
-        };
+        var path = target == S.Blocked ? [.. PathTo(blockedFrom), S.Blocked] : PathTo(target);
         foreach (var step in path) task.ChangeStatus(step, Actor, Now);
         task.PopDomainEvents();
         return task;
     }
 
-    [Theory]
-    [MemberData(nameof(AllPairs))]
-    public void Setiap_pasangan_status_diizinkan_atau_ditolak_sesuai_aturan(S from, S to)
+    private static void AssertTransition(TaskItem task, S from, S to, bool allowed)
     {
-        var task = TaskIn(from);
         var historyBefore = task.StatusHistory.Count;
-
         var act = () => task.ChangeStatus(to, Actor, Now);
 
-        TaskStatusRules.CanTransition(from, to).Should().Be(Allowed.Contains((from, to)));
-        if (Allowed.Contains((from, to)))
+        if (allowed)
         {
             act.Should().NotThrow().Which.Should().BeTrue();
             task.Status.Should().Be(to);
@@ -77,11 +84,43 @@ public class TaskStatusTests
         else
         {
             act.Should().Throw<DomainException>().WithMessage(
-                $"Status tugas tidak bisa diubah dari {TaskItem.ToName(from).ToLowerInvariant()} ke {TaskItem.ToName(to).ToLowerInvariant()}.*");
+                $"Status tugas tidak bisa diubah dari {TaskItem.ApiName(from)} ke {TaskItem.ApiName(to)}.*");
             task.Status.Should().Be(from);
             task.StatusHistory.Should().HaveCount(historyBefore);
             task.DomainEvents.Should().BeEmpty();
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(PairsFromNonBlocked))]
+    public void Setiap_pasangan_status_diizinkan_atau_ditolak_sesuai_aturan(S from, S to)
+    {
+        var allowed = Allowed.Contains((from, to));
+        TaskStatusRules.CanTransition(from, to).Should().Be(allowed);
+        AssertTransition(TaskIn(from), from, to, allowed);
+    }
+
+    [Theory]
+    [MemberData(nameof(PairsFromBlocked))]
+    public void Blocked_hanya_kembali_ke_status_sebelum_diblokir_atau_dibatalkan(S blockedFrom, S to)
+    {
+        var task = TaskIn(S.Blocked, blockedFrom);
+        task.BlockedFromStatus.Should().Be(blockedFrom);
+
+        var allowed = to == blockedFrom || to == S.Cancelled;
+        TaskStatusRules.CanTransition(S.Blocked, to, blockedFrom).Should().Be(allowed);
+        AssertTransition(task, S.Blocked, to, allowed);
+        if (allowed) task.BlockedFromStatus.Should().BeNull();
+    }
+
+    [Fact]
+    public void Blocked_tidak_bisa_dipakai_melompati_alur()
+    {
+        var task = TaskIn(S.Blocked, blockedFrom: S.Todo);
+
+        var act = () => task.ChangeStatus(S.InReview, Actor, Now);
+        act.Should().Throw<DomainException>()
+            .WithMessage("Status tugas tidak bisa diubah dari blocked ke in_review. Dari blocked hanya bisa ke: todo, cancelled.");
     }
 
     [Fact]

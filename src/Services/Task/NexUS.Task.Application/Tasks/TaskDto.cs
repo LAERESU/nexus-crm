@@ -34,9 +34,9 @@ public static class TaskNames
 
     public static bool TryParseStatus(string? value, out TaskItemStatus status) => TaskItem.TryParseStatus(value, out status);
 
-    public static string ToApi(TaskItemStatus status) => TaskItem.ToName(status).ToLowerInvariant();
+    public static string ToApi(TaskItemStatus status) => TaskItem.ApiName(status);
 
     public static bool TryParsePriority(string? value, out TaskPriority priority) => TaskItem.TryParsePriority(value, out priority);
 
-    public static string ToApi(TaskPriority priority) => TaskItem.ToName(priority).ToLowerInvariant();
+    public static string ToApi(TaskPriority priority) => TaskItem.ApiName(priority);
 }

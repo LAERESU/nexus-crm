@@ -49,6 +49,9 @@ public sealed class TaskItem : AggregateRoot
     /// <summary>Waktu tugas menjadi <c>DONE</c>; kosong lagi saat dibuka ulang.</summary>
     public DateTimeOffset? CompletedAt { get; private set; }
 
+    /// <summary>Status sebelum diblokir; tugas <c>BLOCKED</c> hanya bisa kembali ke status ini.</summary>
+    public TaskItemStatus? BlockedFromStatus { get; private set; }
+
     private readonly List<TaskStatusChange> _statusHistory = [];
 
     /// <summary>Perubahan status baru pada instance ini (riwayat yang tersimpan tidak dimuat).</summary>
@@ -110,9 +113,9 @@ public sealed class TaskItem : AggregateRoot
         if (actorId == Guid.Empty) throw new DomainException("Pengubah status wajib diisi.");
         if (next == Status) return false;
 
-        if (!TaskStatusRules.CanTransition(Status, next))
+        if (!TaskStatusRules.CanTransition(Status, next, BlockedFromStatus))
         {
-            var allowed = TaskStatusRules.AllowedFrom(Status);
+            var allowed = TaskStatusRules.AllowedFrom(Status, BlockedFromStatus);
             var hint = allowed.Count == 0
                 ? $"Tugas berstatus {ApiName(Status)} sudah final."
                 : $"Dari {ApiName(Status)} hanya bisa ke: {string.Join(", ", allowed.Select(ApiName))}.";
@@ -122,12 +125,17 @@ public sealed class TaskItem : AggregateRoot
         var previous = Status;
         Status = next;
         CompletedAt = next == TaskItemStatus.Done ? now : null;
+        BlockedFromStatus = next == TaskItemStatus.Blocked ? previous : null;
         _statusHistory.Add(new TaskStatusChange(TenantId, previous, next, actorId, now));
         AddDomainEvent(new TaskStatusChangedDomainEvent(TenantId, PublicId, ProjectId, ToName(previous), ToName(next), actorId, now));
         return true;
     }
 
-    private static string ApiName(TaskItemStatus status) => ToName(status).ToLowerInvariant();
+    /// <summary>Nama status di API dan pesan error (huruf kecil, mis. <c>in_progress</c>).</summary>
+    public static string ApiName(TaskItemStatus status) => ToName(status).ToLowerInvariant();
+
+    /// <summary>Nama prioritas di API (huruf kecil).</summary>
+    public static string ApiName(TaskPriority priority) => ToName(priority).ToLowerInvariant();
 
     /// <summary>Soft delete; mengulang tidak berbuat apa-apa.</summary>
     public void Delete()

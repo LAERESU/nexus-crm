@@ -1,0 +1,7 @@
+namespace NexUS.BuildingBlocks.Messaging.Contracts;
+
+// Event Task Service (NX-033). Status memakai nama API huruf kecil (mis. in_progress), sama dengan response API.
+
+public sealed record TaskStatusChanged(
+    Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, string FromStatus, string ToStatus,
+    Guid ChangedBy, DateTimeOffset ChangedAt) : IIntegrationEvent;

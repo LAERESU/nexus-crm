@@ -106,12 +106,18 @@ public sealed class TasksController(ISender mediator) : ControllerBase
     private long RequireIfMatch() =>
         OptionalIfMatch() ?? throw new ValidationException([new ValidationFailure("If-Match", "Header If-Match berisi versi data (rowVersion) wajib diisi.")]);
 
-    /// <summary>Null bila header tidak dikirim; isi yang tidak valid tetap 400.</summary>
+    /// <summary>
+    /// Null bila header tidak dikirim atau berisi <c>*</c> (tanpa syarat versi). ETag lemah (<c>W/"5"</c>) diterima; isi
+    /// lain yang tidak valid tetap 400.
+    /// </summary>
     private long? OptionalIfMatch()
     {
         if (Request.Headers.IfMatch.Count == 0) return null;
-        var raw = Request.Headers.IfMatch.ToString().Trim().Trim('"');
-        if (long.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var version)) return version;
+
+        var raw = Request.Headers.IfMatch.ToString().Trim();
+        if (raw == "*") return null;
+        if (raw.StartsWith("W/", StringComparison.Ordinal)) raw = raw[2..];
+        if (long.TryParse(raw.Trim('"'), NumberStyles.None, CultureInfo.InvariantCulture, out var version)) return version;
 
         throw new ValidationException([new ValidationFailure("If-Match", "Header If-Match harus berisi versi data (rowVersion).")]);
     }

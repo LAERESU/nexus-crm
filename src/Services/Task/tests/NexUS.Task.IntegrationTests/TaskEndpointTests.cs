@@ -227,9 +227,9 @@ public class TaskEndpointTests(OracleTaskFixture fixture)
         // Data cukup banyak (tenant khusus) agar optimizer memilih index, lalu statistik dikumpulkan.
         await fixture.ExecuteAsync(
             "INSERT INTO TASKS (TENANT_ID, PROJECT_ID, TITLE, STATUS, PRIORITY, REPORTER_ID, CREATED_AT, CREATED_BY) " +
-            "SELECT 99, HEXTORAW(LPAD(TO_CHAR(MOD(LEVEL, 50)), 32, '0')), 'T' || LEVEL, " +
+            "SELECT 99, HEXTORAW(LPAD(TO_CHAR(MOD(LEVEL, 500)), 32, '0')), 'T' || LEVEL, " +
             "CASE MOD(LEVEL, 6) WHEN 0 THEN 'TODO' WHEN 1 THEN 'IN_PROGRESS' WHEN 2 THEN 'IN_REVIEW' WHEN 3 THEN 'BLOCKED' WHEN 4 THEN 'DONE' ELSE 'CANCELLED' END, " +
-            "'MEDIUM', HEXTORAW('00'), SYSTIMESTAMP, 0 FROM DUAL CONNECT BY LEVEL <= 20000");
+            "'MEDIUM', HEXTORAW('00'), SYSTIMESTAMP, 0 FROM DUAL CONNECT BY LEVEL <= 200000");
         await fixture.ExecuteAsync("BEGIN DBMS_STATS.GATHER_TABLE_STATS(USER, 'TASKS', CASCADE => TRUE); END;");
 
         await using var scope = fixture.Factory.Services.CreateAsyncScope();
@@ -242,20 +242,35 @@ public class TaskEndpointTests(OracleTaskFixture fixture)
         var end = script.IndexOf("';", start, StringComparison.Ordinal);
         var sql = script[start..end].Replace("''", "'", StringComparison.Ordinal);
 
+        // PLAN_TABLE adalah tabel temporary per sesi: EXPLAIN dan pembacaan rencana harus memakai koneksi yang sama.
         var statementId = $"nx032{Guid.NewGuid():N}"[..20];
-        try
+        await using var connection = new OracleConnection(fixture.ConnectionString);
+        await connection.OpenAsync();
+        await using (var explain = connection.CreateCommand())
         {
-            await fixture.ExecuteAsync($"EXPLAIN PLAN SET STATEMENT_ID = '{statementId}' FOR {sql}");
-        }
-        catch (OracleException ex)
-        {
-            throw new InvalidOperationException($"EXPLAIN PLAN gagal untuk SQL:\n{query.ToQueryString()}", ex);
+            explain.CommandText = $"EXPLAIN PLAN SET STATEMENT_ID = '{statementId}' FOR {sql}";
+            try
+            {
+                await explain.ExecuteNonQueryAsync();
+            }
+            catch (OracleException ex)
+            {
+                throw new InvalidOperationException($"EXPLAIN PLAN gagal untuk SQL:\n{query.ToQueryString()}", ex);
+            }
         }
 
-        var usesIndex = Convert.ToInt32(await fixture.ScalarAsync(
-            "SELECT COUNT(*) FROM PLAN_TABLE WHERE STATEMENT_ID = :s AND OBJECT_NAME = 'IX_TASKS_TNT_PRJ_STATUS'",
-            new OracleParameter("s", statementId)));
+        await using var read = connection.CreateCommand();
+        read.BindByName = true;
+        read.CommandText =
+            "SELECT COUNT(CASE WHEN OBJECT_NAME = 'IX_TASKS_TNT_PRJ_STATUS' THEN 1 END), " +
+            "LISTAGG(OPERATION || ' ' || OPTIONS || ' ' || OBJECT_NAME, ' | ') WITHIN GROUP (ORDER BY ID) " +
+            "FROM PLAN_TABLE WHERE STATEMENT_ID = :s";
+        read.Parameters.Add(new OracleParameter("s", statementId));
+        await using var planRows = await read.ExecuteReaderAsync();
+        await planRows.ReadAsync();
+        var usesIndex = Convert.ToInt32(planRows.GetValue(0));
+        var plan = planRows.IsDBNull(1) ? "(kosong)" : planRows.GetString(1);
 
-        usesIndex.Should().BeGreaterThan(0, $"rencana eksekusi harus memakai IX_TASKS_TNT_PRJ_STATUS:\n{sql}");
+        usesIndex.Should().BeGreaterThan(0, $"rencana eksekusi harus memakai IX_TASKS_TNT_PRJ_STATUS; rencana: {plan}");
     }
 }

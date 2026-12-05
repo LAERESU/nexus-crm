@@ -41,6 +41,9 @@ public static class DependencyInjection
         services.AddNexusEventConsumer<MemberRoleChanged, MemberRoleChangedHandler>(ServiceName);
         services.AddNexusEventConsumer<MemberRemoved, MemberRemovedHandler>(ServiceName);
 
+        // Relay outbox ke RabbitMQ (NX-033: TaskStatusChanged); jenis event tanpa antrean tetap tertunda (ADR-0012).
+        services.AddNexusOutboxPublisher<TaskDbContext, TaskOutboxMapper>(ServiceName);
+
         return services;
     }
 }
