@@ -5,7 +5,7 @@ using NexUS.Tasks.Domain.Tasks;
 namespace NexUS.Tasks.Infrastructure.Messaging;
 
 /// <summary>
-/// Kontrak event Task Service yang dipublikasikan (NX-033). TaskCreated/Updated/Deleted belum punya kontrak (belum ada
+/// Kontrak event Task Service yang dipublikasikan (NX-033, NX-034). TaskCreated/Updated/Deleted belum punya kontrak (belum ada
 /// consumer-nya) dan tetap tertunda di outbox, sama seperti event milestone di Project Service.
 /// </summary>
 public sealed class TaskOutboxMapper : OutboxEventMapper
@@ -14,5 +14,9 @@ public sealed class TaskOutboxMapper : OutboxEventMapper
     {
         Map<TaskStatusChangedDomainEvent>((e, id, at) => new TaskStatusChanged(
             id, at, e.TenantId, e.TaskId, e.ProjectId, e.FromStatus.ToLowerInvariant(), e.ToStatus.ToLowerInvariant(), e.ChangedBy, e.ChangedAt));
+        Map<TaskAssignedDomainEvent>((e, id, at) =>
+            new TaskAssigned(id, at, e.TenantId, e.TaskId, e.ProjectId, e.UserId, e.AssignedBy, e.AssignedAt));
+        Map<TaskUnassignedDomainEvent>((e, id, at) =>
+            new TaskUnassigned(id, at, e.TenantId, e.TaskId, e.ProjectId, e.UserId, e.UnassignedBy, e.UnassignedAt));
     }
 }

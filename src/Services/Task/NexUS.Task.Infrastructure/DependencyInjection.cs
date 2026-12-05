@@ -8,6 +8,7 @@ using NexUS.Tasks.Application.Abstractions;
 using NexUS.Tasks.Application.Common;
 using NexUS.Tasks.Infrastructure.Messaging;
 using NexUS.Tasks.Infrastructure.Persistence;
+using NexUS.Tasks.Infrastructure.Projects;
 using NexUS.Tasks.Infrastructure.Security;
 using Oracle.EntityFrameworkCore.Infrastructure;
 
@@ -32,6 +33,8 @@ public static class DependencyInjection
         services.AddScoped<ITaskReadService>(sp => sp.GetRequiredService<TaskReadService>());
         services.AddScoped<IProjectDirectory, ProjectDirectory>();
         services.AddScoped<ITaskAccess, TaskAccess>();
+        services.AddProjectServiceClient(configuration);
+        services.AddScoped<IProjectMembership, ProjectMembership>();
 
         // Read model proyek dari event Project Service (NX-032); berhenti sendiri bila ConnectionStrings:RabbitMq kosong.
         services.AddNexusEventConsumer<ProjectCreated, ProjectCreatedHandler>(ServiceName);

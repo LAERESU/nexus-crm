@@ -14,6 +14,9 @@ public sealed class TaskRepository(TaskDbContext db) : ITaskRepository
     public Task<TaskItem?> FindAsync(Guid publicId, CancellationToken ct) =>
         db.Tasks.FirstOrDefaultAsync(t => t.PublicId == publicId, ct);
 
+    public Task<TaskItem?> FindWithAssigneesAsync(Guid publicId, CancellationToken ct) =>
+        db.Tasks.Include("_assignees").FirstOrDefaultAsync(t => t.PublicId == publicId, ct);
+
     public async Task<IReadOnlyList<TaskItem>> FindSubtasksAsync(long parentId, CancellationToken ct) =>
         await db.Tasks.Where(t => t.ParentTaskId == parentId).ToListAsync(ct);
 

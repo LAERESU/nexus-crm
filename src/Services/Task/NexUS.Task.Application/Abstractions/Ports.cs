@@ -11,6 +11,9 @@ public interface ITaskRepository
 {
     Task<TaskItem?> FindAsync(Guid publicId, CancellationToken ct);
 
+    /// <summary>Tugas beserta assignee aktifnya (untuk mengganti assignee).</summary>
+    Task<TaskItem?> FindWithAssigneesAsync(Guid publicId, CancellationToken ct);
+
     /// <summary>Subtask aktif dari tugas <paramref name="parentId"/> (ID internal).</summary>
     Task<IReadOnlyList<TaskItem>> FindSubtasksAsync(long parentId, CancellationToken ct);
 
@@ -40,6 +43,16 @@ public interface IProjectDirectory
 
     /// <summary>Peran aktif user di proyek (<c>MANAGER</c>/<c>MEMBER</c>/<c>VIEWER</c>); null bila bukan anggota.</summary>
     Task<string?> GetMemberRoleAsync(Guid projectId, Guid userId, CancellationToken ct);
+}
+
+/// <summary>
+/// Keanggotaan proyek untuk penugasan (NX-034): read model lebih dulu, lalu Project Service untuk user yang belum
+/// tercatat (event bisa terlambat). Bila Project Service tidak bisa dihubungi, hasil read model yang dipakai.
+/// </summary>
+public interface IProjectMembership
+{
+    /// <summary>User di <paramref name="userIds"/> yang tidak bisa ditugaskan: bukan anggota aktif atau hanya pengamat.</summary>
+    Task<IReadOnlyList<Guid>> FindUnassignableAsync(Guid projectId, IReadOnlyCollection<Guid> userIds, CancellationToken ct);
 }
 
 /// <summary>Kode permission yang diperiksa scope-nya (sama dengan nama policy di Api).</summary>

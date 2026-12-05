@@ -5,3 +5,11 @@ namespace NexUS.BuildingBlocks.Messaging.Contracts;
 public sealed record TaskStatusChanged(
     Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, string FromStatus, string ToStatus,
     Guid ChangedBy, DateTimeOffset ChangedAt) : IIntegrationEvent;
+
+public sealed record TaskAssigned(
+    Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, Guid UserId, Guid AssignedBy,
+    DateTimeOffset AssignedAt) : IIntegrationEvent;
+
+public sealed record TaskUnassigned(
+    Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, Guid UserId, Guid UnassignedBy,
+    DateTimeOffset UnassignedAt) : IIntegrationEvent;
