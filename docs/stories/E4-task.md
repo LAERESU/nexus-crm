@@ -58,8 +58,9 @@ Referensi utama: `ARCHITECTURE.md` A.2 (contoh alur assign), B.4, C.2 (TSK_SCHEM
 - **Sprint:** 5 · **SP:** 5 · **Bergantung pada:** NX-032, NX-005 (MinIO)
 - **Langkah:** upload multipart ke MinIO dengan nama acak, metadata di `TASK_ATTACHMENTS`; batas 20 MB; validasi magic bytes untuk tipe yang diizinkan (pdf, docx, xlsx, png, jpg); unduh lewat presigned URL 5 menit; rate limit policy `upload`.
 - **Acceptance criteria:**
-  - [ ] File > 20 MB atau tipe palsu (ekstensi .pdf berisi .exe) ditolak.
-  - [ ] URL unduh kedaluwarsa setelah 5 menit.
+  - [x] File > 20 MB atau tipe palsu (ekstensi .pdf berisi .exe) ditolak.
+  - [x] URL unduh kedaluwarsa setelah 5 menit.
+- **Catatan:** object storage S3-compatible lewat AWSSDK.S3; lokal RustFS (ADR-0005), produksi MinIO/S3 lewat konfigurasi (ADR-0013, D6 di PLANNING diisi). Bucket hanya dibuat bila belum ada dan `CreateBucketIfMissing` aktif. Tipe ditentukan dari magic bytes dan harus cocok dengan ekstensi; docx/xlsx dicek isi arsipnya. Kunci storage acak per tenant; file dihapus bila pencatatan gagal. Rate limit `upload` sudah diterapkan di API Gateway untuk request multipart. URL unduh memakai `Storage:S3:PublicUrl` (tanda tangan terikat host). Kedaluwarsa diuji dengan URL berumur 5 detik pada storage yang sama, dan URL endpoint dicek berisi `X-Amz-Expires=300`. Pemindaian antivirus (CONTEXT.md bagian 8) dan hapus lampiran belum dibuat.
 
 ---
 

@@ -1,6 +1,6 @@
 # ADR-0005: RustFS sebagai Object Storage Lokal
 
-- **Status:** Diterima (khusus lingkungan lokal; keputusan D6 untuk produksi tetap terbuka)
+- **Status:** Diterima (khusus lingkungan lokal; D6 untuk produksi diputuskan di ADR-0013)
 - **Tanggal:** 2026-10-17
 
 ## Konteks

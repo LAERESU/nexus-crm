@@ -145,7 +145,7 @@ Legenda status: ⬜ Backlog · 📋 To Do (masuk sprint) · 🟨 In Progress · 
 | NX-033 | State machine status tugas + riwayat status | 5 | 5 | ✅ |
 | NX-034 | Assignee + validasi keanggotaan proyek (read model) | 5 | 5 | ✅ |
 | NX-035 | Komentar tugas | 3 | 5 | ✅ |
-| NX-036 | Lampiran tugas (object storage + validasi file) | 5 | 5 | ⬜ |
+| NX-036 | Lampiran tugas (object storage + validasi file) | 5 | 5 | 🔍 |
 | NX-037 | Checklist tugas | 3 | 5 | ⬜ |
 | NX-038 | Kanban board drag-and-drop + optimistic update | 8 | 5 | ⬜ |
 | NX-039 | Drawer detail tugas | 5 | 5 | ⬜ |

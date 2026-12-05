@@ -192,6 +192,10 @@ services:
       ConnectionStrings__Oracle: "User Id=TSK_SCHEMA;Password=${ORACLE_APP_PASSWORD};Data Source=oracle:1521/FREEPDB1"
       Services__User__BaseUrl: http://user:8080 # sumber permission (NX-020)
       Services__Project__BaseUrl: http://project:8080 # validasi anggota proyek (NX-034)
+      Storage__S3__ServiceUrl: http://rustfs:9000 # lampiran tugas (NX-036, ADR-0005)
+      Storage__S3__PublicUrl: http://localhost:9000 # URL unduh bertanda tangan untuk browser
+      Storage__S3__AccessKey: ${RUSTFS_ACCESS_KEY}
+      Storage__S3__SecretKey: ${RUSTFS_SECRET_KEY}
       ConnectionStrings__Redis: "redis:6379,password=${REDIS_PASSWORD},abortConnect=false"
       ConnectionStrings__RabbitMq: "amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672"
       Auth__Jwt__JwksUrl: http://auth:8080/.well-known/jwks.json

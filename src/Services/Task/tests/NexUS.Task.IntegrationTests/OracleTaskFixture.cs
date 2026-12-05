@@ -44,6 +44,19 @@ public sealed class OracleTaskFixture : IAsyncLifetime
         .WithWaitStrategy(Wait.ForUnixContainer().UntilMessageIsLogged("Server startup complete"))
         .Build();
 
+    /// <summary>Object storage S3-compatible yang sama dengan compose (ADR-0005).</summary>
+    private readonly IContainer _storage = new ContainerBuilder("rustfs/rustfs:1.0.2")
+        .WithEnvironment("RUSTFS_ACCESS_KEY", StorageAccessKey)
+        .WithEnvironment("RUSTFS_SECRET_KEY", StorageSecretKey)
+        .WithPortBinding(9000, assignRandomHostPort: true)
+        .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(9000).ForPath("/health")))
+        .Build();
+
+    public const string StorageAccessKey = "nexus";
+    public const string StorageSecretKey = "nexus_storage_test";
+
+    public string StorageUrl => $"http://{_storage.Hostname}:{_storage.GetMappedPublicPort(9000)}";
+
     private readonly FakePermissionSource _permissions = new();
 
     /// <summary>Pengganti Project Service (fallback validasi anggota, NX-034).</summary>
@@ -58,7 +71,7 @@ public sealed class OracleTaskFixture : IAsyncLifetime
 
     public async Task InitializeAsync()
     {
-        await Task.WhenAll(_oracle.StartAsync(), _rabbit.StartAsync());
+        await Task.WhenAll(_oracle.StartAsync(), _rabbit.StartAsync(), _storage.StartAsync());
         ConnectionString =
             $"User Id=TSK_SCHEMA;Password={SchemaPassword};Data Source={_oracle.Hostname}:{_oracle.GetMappedPublicPort(1521)}/FREEPDB1";
         await ApplyMigrationsAsync();
@@ -71,6 +84,9 @@ public sealed class OracleTaskFixture : IAsyncLifetime
                 ["ConnectionStrings:RabbitMq"] = RabbitConnectionString,
                 ["Services:User:BaseUrl"] = "http://user.invalid",
                 ["Services:Project:BaseUrl"] = "http://project.invalid",
+                ["Storage:S3:ServiceUrl"] = StorageUrl,
+                ["Storage:S3:AccessKey"] = StorageAccessKey,
+                ["Storage:S3:SecretKey"] = StorageSecretKey,
                 ["Services:Project:RetryDelayMilliseconds"] = "10",
                 ["Services:Project:BreakSeconds"] = "1",
             }))
@@ -97,6 +113,7 @@ public sealed class OracleTaskFixture : IAsyncLifetime
         if (Factory is not null) await Factory.DisposeAsync();
         await _oracle.DisposeAsync();
         await _rabbit.DisposeAsync();
+        await _storage.DisposeAsync();
     }
 
     /// <summary>Permission global seorang user, seperti jawaban User Service.</summary>
