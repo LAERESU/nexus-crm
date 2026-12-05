@@ -6,6 +6,7 @@ using NexUS.BuildingBlocks.Messaging;
 using NexUS.BuildingBlocks.Messaging.Contracts;
 using NexUS.Tasks.Application.Abstractions;
 using NexUS.Tasks.Application.Common;
+using NexUS.Tasks.Application.Tasks;
 using NexUS.Tasks.Infrastructure.Messaging;
 using NexUS.Tasks.Infrastructure.Persistence;
 using NexUS.Tasks.Infrastructure.Projects;
@@ -29,6 +30,7 @@ public static class DependencyInjection
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<TaskDbContext>());
 
         services.AddScoped<ITaskRepository, TaskRepository>();
+        services.AddScoped<ITaskCommentRepository, TaskCommentRepository>();
         services.AddScoped<TaskReadService>();
         services.AddScoped<ITaskReadService>(sp => sp.GetRequiredService<TaskReadService>());
         services.AddScoped<IProjectDirectory, ProjectDirectory>();

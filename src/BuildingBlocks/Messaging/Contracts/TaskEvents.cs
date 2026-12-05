@@ -10,6 +10,17 @@ public sealed record TaskAssigned(
     Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, Guid UserId, Guid AssignedBy,
     DateTimeOffset AssignedAt) : IIntegrationEvent;
 
+/// <remarks>Tanpa isi komentar; consumer membacanya lewat API bila perlu.</remarks>
+public sealed record TaskCommented(
+    Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, Guid CommentId, Guid AuthorId,
+    DateTimeOffset PostedAt) : IIntegrationEvent;
+
+public sealed record TaskCommentEdited(Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid CommentId, Guid EditedBy, DateTimeOffset EditedAt)
+    : IIntegrationEvent;
+
+public sealed record TaskCommentDeleted(Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid CommentId, Guid DeletedBy, DateTimeOffset DeletedAt)
+    : IIntegrationEvent;
+
 public sealed record TaskUnassigned(
     Guid EventId, DateTimeOffset OccurredAt, long TenantId, Guid TaskId, Guid ProjectId, Guid UserId, Guid UnassignedBy,
     DateTimeOffset UnassignedAt) : IIntegrationEvent;

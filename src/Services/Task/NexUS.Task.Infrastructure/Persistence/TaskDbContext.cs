@@ -22,6 +22,7 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
     public DbSet<TaskItem> Tasks => Set<TaskItem>();
     public DbSet<TaskAssignee> TaskAssignees => Set<TaskAssignee>();
     public DbSet<TaskStatusChange> TaskStatusHistory => Set<TaskStatusChange>();
+    public DbSet<TaskComment> TaskComments => Set<TaskComment>();
     public DbSet<ProjectRef> ProjectRefs => Set<ProjectRef>();
     public DbSet<ProjectMemberRef> ProjectMemberRefs => Set<ProjectMemberRef>();
 
@@ -67,6 +68,20 @@ public sealed class TaskDbContext(DbContextOptions<TaskDbContext> options, TimeP
             e.Property(x => x.ToStatus).HasColumnName("TO_STATUS").HasMaxLength(20).HasConversion(StatusConverter);
             e.Property(x => x.ChangedBy).HasColumnName("CHANGED_BY");
             e.Property(x => x.ChangedAt).HasColumnName("CHANGED_AT");
+            e.HasQueryFilter(x => !x.IsDeleted && x.TenantId == CurrentTenantId);
+        });
+
+        model.Entity<TaskComment>(e =>
+        {
+            e.ToTable("TASK_COMMENTS");
+            MapEntity(e);
+            e.Ignore(x => x.DomainEvents);
+            e.Property(x => x.TaskId).HasColumnName("TASK_ID");
+            e.HasOne<TaskItem>().WithMany().HasForeignKey(x => x.TaskId);
+            e.Property(x => x.AuthorId).HasColumnName("AUTHOR_ID");
+            e.Property(x => x.Body).HasColumnName("BODY").HasColumnType("CLOB");
+            e.Property(x => x.PostedAt).HasColumnName("POSTED_AT");
+            e.Property(x => x.EditedAt).HasColumnName("EDITED_AT");
             e.HasQueryFilter(x => !x.IsDeleted && x.TenantId == CurrentTenantId);
         });
 
